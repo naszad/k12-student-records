@@ -1,68 +1,43 @@
-SHELL := /bin/bash
-PYTHON := .venv/bin/python
-PIP := .venv/bin/pip
-
-.PHONY: setup env db-up db-wait db-migrate seed risk eval reset verify verify-db capture-sql build dev clean
+.PHONY: setup env db-up db-wait db-migrate seed risk eval reset verify verify-db capture-sql build dev
 
 env:
-	@if [ ! -f .env ]; then cp .env.example .env && echo "Created .env from .env.example"; fi
+	node scripts/cli.mjs env
 
-setup: env
-	npm install
-	@if [ ! -d .venv ]; then python3 -m venv .venv; fi
-	$(PIP) install --upgrade pip
-	$(PIP) install -r python/requirements.txt
-	$(MAKE) db-up
-	$(MAKE) db-wait
-	$(MAKE) db-migrate
-	$(MAKE) seed
-	$(MAKE) risk
+setup:
+	node scripts/cli.mjs setup
 
-db-up: env
-	docker compose up -d db
+db-up:
+	node scripts/cli.mjs db-up
 
 db-wait:
-	@echo "Waiting for PostgreSQL 17 + pgvector to become healthy..."
-	@for i in $$(seq 1 30); do \
-		if docker compose exec -T db pg_isready -U k12_admin -d k12_records >/dev/null 2>&1; then \
-			echo "PostgreSQL is ready."; \
-			exit 0; \
-		fi; \
-		sleep 2; \
-	done; \
-	echo "Timed out waiting for PostgreSQL."; exit 1
+	node scripts/cli.mjs db-wait
 
-db-migrate: env
-	node scripts/setup-db.mjs
+db-migrate:
+	node scripts/cli.mjs db-migrate
 
-seed: env
-	$(PYTHON) python/seed.py --reset --seed 333
+seed:
+	node scripts/cli.mjs seed
 
-risk: env
-	$(PYTHON) python/run_risk_scoring.py
+risk:
+	node scripts/cli.mjs risk
 
-eval: env
-	$(PYTHON) python/evaluate_risk_model.py
+eval:
+	node scripts/cli.mjs eval
 
-reset: env
-	docker compose down -v
-	$(MAKE) db-up
-	$(MAKE) db-wait
-	$(MAKE) db-migrate
-	$(MAKE) seed
-	$(MAKE) risk
+reset:
+	node scripts/cli.mjs reset
 
-verify: env
-	$(PYTHON) python/verify_all.py
+verify:
+	node scripts/cli.mjs verify
 
-verify-db: env
-	$(PYTHON) python/verify_all.py --skip-http
+verify-db:
+	node scripts/cli.mjs verify-db
 
-capture-sql: env
-	$(PYTHON) python/capture_sql_evidence.py
+capture-sql:
+	node scripts/cli.mjs capture-sql
 
-build: env
-	npm run build
+build:
+	node scripts/cli.mjs build
 
-dev: env
-	npm run dev
+dev:
+	node scripts/cli.mjs dev
