@@ -30,11 +30,15 @@ export function getConfiguredLlmProvider(): 'openai' | 'gemini' | null {
 
 export async function translateWithExternalLlm(
   question: string,
+  ragContext?: string,
 ): Promise<LlmTranslationOutput | null> {
   const provider = getConfiguredLlmProvider();
   if (!provider) return null;
 
-  const userPrompt = `${SCHEMA_GUIDE}\nCounselor Question: ${question}`;
+  const contextSection = ragContext?.trim()
+    ? `\nRetrieved District Knowledge Context:\n${ragContext.trim()}\n`
+    : '';
+  const userPrompt = `${SCHEMA_GUIDE}${contextSection}\nCounselor Question: ${question}`;
 
   if (provider === 'openai') {
     const model = process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
@@ -117,3 +121,64 @@ export async function translateWithExternalLlm(
 
   return null;
 }
+
+export async function synthesizeNarrativeWithExternalLlm(
+  systemPrompt: string,
+  userPrompt: string,
+): Promise<{ text: string; provider: 'openai' | 'gemini' } | null> {
+  const provider = getConfiguredLlmProvider();
+  if (!provider) return null;
+
+  if (provider === 'openai') {
+    const model = process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`OpenAI API returned HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = data.choices?.[0]?.message?.content?.trim();
+    return text ? { text, provider: 'openai' } : null;
+  }
+
+  if (provider === 'gemini') {
+    const model = process.env.GEMINI_MODEL ?? 'gemini-2.5-flash';
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
+          generationConfig: { temperature: 0.2 },
+        }),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(`Gemini API returned HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    return text ? { text, provider: 'gemini' } : null;
+  }
+
+  return null;
+}
+

@@ -21,11 +21,17 @@ This report documents automated verification (`python/verify_all.py`) and manual
 ## 2. Acceptance Scenarios Summary & Cross-Check Parity
 - **Scenario 1 (`<85%` 30d att & `>=2` declining courses):** `132` matching students across `sql/queries/01_scenario1_attendance_and_declining_grades.sql`, view `v_scenario1_at_risk_students`, `/api/early-warning?mode=scenario1`, and `/ask` NLQ.
 - **Scenario 2 (Section grade equity adjusted for incoming GPA):** Multi-section courses show genuine raw-vs-adjusted separation; e.g. in `HS-ALG2`, `HS-ALG2-01` has raw mean `81.57` with incoming GPA `3.537` (`adjusted_residual = -2.80`), whereas `HS-ALG2-05` has raw mean `80.82` with incoming GPA `2.503` (`adjusted_residual = +5.32`).
-- **Scenario 3 (10th graders, `>5` Sept absences, passing all courses):** `15` matching students via `/api/nlq` (`nlq_reader`), matching independent base-table query `sql/queries/03_scenario3_sept_absences_passing_10th.sql` **100% row-for-row and in exact sort order**.
+- **Scenario 3 (10th graders, `>5` Sept absences, passing all courses):** `15` matching students via both `/api/nlq` and `/api/assistant/chat` (`nlq_reader`), matching independent base-table query `sql/queries/03_scenario3_sept_absences_passing_10th.sql` **100% row-for-row and in exact sort order**.
+- **Hybrid RAG Corpus & Assistant Parity:** `python/build_rag_index.py` deterministically indexes **59 documents** across 6 categories (`schema_view: 10`, `operational_definition: 7`, `district_policy: 5`, `school_summary: 3`, `course_summary: 28`, `counselor_summary: 6`) with 64-D `pgvector` HNSW + weighted `tsvector` GIN (`0` NULL `tsv`, vocab `512` exported to `python/output/rag_embedding_model.json`). Student 360 page-context queries on `STU-EDGE-001` ground on `Maya Alvarez` + 5 `pgvector` peers + 4 RAG sources, policy queries ground on locked thresholds, unsafe prompts return `parts.rejected=True`, and thread persistence / feedback / SSE streaming pass with zero leaked test chats.
 
 ---
 
-## 3. Automated Verification Suite Output (`python/verify_all.py`)
+## 3. Automated Verification Suite Results (`python/verify_all.py`)
+
+Verified after a clean `make reset` (wipe → `001_bootstrap.sql` → `0000_busy_quasar.sql` → `0001_rag_and_assistant.sql` → `002_views_and_roles.sql` → seed → risk scoring → `build_rag_index.py`) and clean production build (`npx tsc --noEmit`, `py_compile`, `npm run build` compiling all 17 routes):
+
+- **`npm run verify:db` (`python/verify_all.py --skip-http`):** **`38 passed, 0 failed`** (all 31 original DB checks + 7 new RAG/Assistant schema, index & `nlq_reader` isolation checks).
+- **Full end-to-end suite (`python/verify_all.py --base-url http://127.0.0.1:3012` against freshly built `.next`):** **`64 passed, 0 failed`** (all 51 original checks + 13 new checks: 7 DB/security + 6 live Assistant API/SSE checks; 0 active test chats remaining after cleanup).
 
 ```text
 1. Verifying Schema, 3NF Hygiene, Calendar & Synthetic Data Distributions...
@@ -44,6 +50,9 @@ This report documents automated verification (`python/verify_all.py`) and manual
   [PASS] Imperfect correlation in High School (9-12): r=0.5382
   [PASS] Imperfect correlation in Elementary (K-5): r=0.5841
   [PASS] Imperfect correlation in Middle (6-8): r=0.5905
+  [PASS] All 4 RAG & Assistant tables present (4)
+  [PASS] rag_documents populated & valid: 59 docs (>=40), vector_dims(embedding)==64 (bad=0), 0 NULL tsv (null=0)
+  [PASS] RAG pg_indexes verified: idx_rag_documents_embedding (HNSW) & idx_rag_documents_tsv (GIN)
 
 2. Verifying Hand-Checked Edge-Case Sentinels (STU-EDGE-001..007)...
   [PASS] STU-EDGE-001 Maya Alvarez: 16/20 (0.8000), 2 declining -> IN Scenario 1
@@ -62,9 +71,13 @@ This report documents automated verification (`python/verify_all.py`) and manual
   [PASS] nlq_reader blocked: INSERT INTO orgs
   [PASS] nlq_reader blocked: DROP TABLE courses
   [PASS] nlq_reader blocked: SELECT nl_query_logs
+  [PASS] nlq_reader blocked: SELECT assistant_chats
+  [PASS] nlq_reader blocked: SELECT assistant_messages
+  [PASS] nlq_reader blocked: SELECT assistant_message_feedback
   [PASS] nlq_reader blocked: statement_timeout pg_sleep(6)
+  [PASS] nlq_reader allowed: SELECT count(*) FROM rag_documents (59 rows)
 
-4. Verifying Live HTTP APIs, Scenarios 1-3 Parity, NLQ & Pages (http://127.0.0.1:3000)...
+4. Verifying Live HTTP APIs, Scenarios 1-3 Parity, NLQ & Pages (http://127.0.0.1:3012)...
   [PASS] GET / -> HTTP 200 & expected content
   [PASS] GET /early-warning -> HTTP 200 & expected content
   [PASS] GET /sections?courseCode=HS-ALG2 -> HTTP 200 & expected content
@@ -85,17 +98,28 @@ This report documents automated verification (`python/verify_all.py`) and manual
   [PASS] Unsafe NLQ rejected: DROP TABLE users;
   [PASS] Unsafe NLQ rejected: Delete all students from the database
   [PASS] Unsafe NLQ rejected: SELECT * FROM users; UPDATE grade_snapshots SET numeric_score = 100;
+  [PASS] Assistant Scenario 3 (stream:false) == SQL Query 03 (15 rows, exact order & set, 4 RAG sources, nlq_reader)
+  [PASS] Assistant Student 360 context (STU-EDGE-001): Maya Alvarez, 5 pgvector peers, 4 RAG sources
+  [PASS] Assistant RAG Policy/Definition query grounded (4 sources, not rejected)
+  [PASS] Assistant unsafe prompt rejected (DROP TABLE users; -> parts.rejected=True)
+  [PASS] Assistant thread persistence + feedback (positive) + DELETE cleanup verified
+  [PASS] Assistant SSE streaming (text/event-stream) emits rag_sources & done events
 
 5. Verifying Risk Scoring Repeatability...
   [PASS] Risk scoring idempotent & deterministic (ROC-AUC=0.8902, flagged=339, EDGE-001=0.8426)
 
-=== Verification Summary: 51 passed, 0 failed ===
+=== Verification Summary: 64 passed, 0 failed ===
 ```
 
 ---
 
-## 4. Live Headless Browser UI & Console Audit
-All six Next.js App Router pages were exercised against the rebuilt production server (`next start -p 3000`) using headless Chromium (Playwright) after a full clean database reset (`make reset`):
+## 4. Static Build & Baseline UI Audit
+- **Static & Production Build Checks (`feat/rag-assistant-sidebar-ui`):**
+  - `npx tsc --noEmit`: exit `0`
+  - `.venv/bin/python -m py_compile python/verify_all.py`: exit `0`
+  - `npm run build`: exit `0` (Next.js `15.5.29`, all 17 routes compiled cleanly, including `/api/assistant/chat`, `/api/assistant/chats`, `/api/assistant/chats/[chatId]`, and `/api/assistant/chats/[chatId]/messages/[messageId]/feedback`)
+- **Baseline Headless Browser Route Audit (Core 6 Pages):**
+  All six Next.js App Router pages were exercised against the production server using headless Chromium (Playwright) with zero console or page errors:
 
 ```text
 [UI] / ok

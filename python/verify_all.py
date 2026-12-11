@@ -69,6 +69,41 @@ def http_post_json(url: str, payload: dict) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def http_post_json_status(url: str, payload: dict) -> tuple[int, dict]:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+
+def http_delete_json(url: str) -> tuple[int, dict]:
+    req = urllib.request.Request(url, method="DELETE")
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+
+def http_post_sse(url: str, payload: dict) -> tuple[int, str, str]:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        content_type = resp.headers.get("Content-Type", "")
+        body = resp.read().decode("utf-8", errors="replace")
+        return resp.status, content_type, body
+
+
 def check(cond: bool, msg: str, failures: list[str], passes: list[str]) -> None:
     if cond:
         passes.append(f"PASS: {msg}")
@@ -287,6 +322,61 @@ def main() -> int:
                 corr_val = float(r[5])
                 check(0.25 <= corr_val <= 0.80, f"Imperfect correlation in {r[1]}: r={corr_val:.4f}", failures, passes)
 
+            # Verify Hybrid RAG & Assistant schema, corpus, 64-D embeddings, tsvector, and HNSW/GIN indexes
+            rag_tables = {
+                "rag_documents",
+                "assistant_chats",
+                "assistant_messages",
+                "assistant_message_feedback",
+            }
+            check(
+                rag_tables.issubset(tables),
+                f"All 4 RAG & Assistant tables present ({len(rag_tables)})",
+                failures,
+                passes,
+            )
+
+            cur.execute(
+                """
+                SELECT
+                  COUNT(*)::int AS total_docs,
+                  COUNT(*) FILTER (WHERE vector_dims(embedding) <> 64)::int AS bad_dims,
+                  COUNT(*) FILTER (WHERE tsv IS NULL)::int AS null_tsv
+                FROM rag_documents
+                """
+            )
+            rag_total, rag_bad_dims, rag_null_tsv = cur.fetchone()
+            check(
+                rag_total >= 40 and rag_bad_dims == 0 and rag_null_tsv == 0,
+                f"rag_documents populated & valid: {rag_total} docs (>=40), vector_dims(embedding)==64 (bad={rag_bad_dims}), 0 NULL tsv (null={rag_null_tsv})",
+                failures,
+                passes,
+            )
+
+            cur.execute(
+                """
+                SELECT indexname, indexdef
+                FROM pg_indexes
+                WHERE schemaname = 'public'
+                  AND indexname IN ('idx_rag_documents_embedding', 'idx_rag_documents_tsv')
+                """
+            )
+            rag_indexes = {r[0]: r[1] for r in cur.fetchall()}
+            has_hnsw = (
+                "idx_rag_documents_embedding" in rag_indexes
+                and "using hnsw" in rag_indexes["idx_rag_documents_embedding"].lower()
+            )
+            has_gin = (
+                "idx_rag_documents_tsv" in rag_indexes
+                and "using gin" in rag_indexes["idx_rag_documents_tsv"].lower()
+            )
+            check(
+                has_hnsw and has_gin,
+                "RAG pg_indexes verified: idx_rag_documents_embedding (HNSW) & idx_rag_documents_tsv (GIN)",
+                failures,
+                passes,
+            )
+
             # 2. Verify all 7 hand-checked edge-case sentinels
             print("\n2. Verifying Hand-Checked Edge-Case Sentinels (STU-EDGE-001..007)...")
             cur.execute(Path(ROOT_DIR / "sql/queries/01_scenario1_attendance_and_declining_grades.sql").read_text(encoding="utf-8"))
@@ -427,6 +517,9 @@ def main() -> int:
                 ("INSERT INTO orgs", "INSERT INTO orgs (org_id, sourced_id, name, org_type) VALUES ('X', gen_random_uuid(), 'X', 'district')"),
                 ("DROP TABLE courses", "DROP TABLE courses"),
                 ("SELECT nl_query_logs", "SELECT COUNT(*) FROM nl_query_logs"),
+                ("SELECT assistant_chats", "SELECT COUNT(*) FROM assistant_chats"),
+                ("SELECT assistant_messages", "SELECT COUNT(*) FROM assistant_messages"),
+                ("SELECT assistant_message_feedback", "SELECT COUNT(*) FROM assistant_message_feedback"),
                 ("statement_timeout pg_sleep(6)", "SELECT pg_sleep(6)"),
             ]:
                 blocked = False
@@ -436,6 +529,19 @@ def main() -> int:
                     blocked = True
                     rconn.rollback()
                 check(blocked, f"nlq_reader blocked: {label}", failures, passes)
+
+            rag_reader_count = 0
+            try:
+                rcur.execute("SELECT COUNT(*)::int FROM rag_documents")
+                rag_reader_count = int(rcur.fetchone()[0])
+            except psycopg.Error:
+                rconn.rollback()
+            check(
+                rag_reader_count >= 40,
+                f"nlq_reader allowed: SELECT count(*) FROM rag_documents ({rag_reader_count} rows)",
+                failures,
+                passes,
+            )
 
     # 4. Live HTTP & Acceptance Parity Checks
     if not args.skip_http:
@@ -532,6 +638,197 @@ def main() -> int:
                 ]:
                     res = http_post_json(args.base_url + "/api/nlq", {"question": bad_q})
                     check(res["status"] == "rejected", f"Unsafe NLQ rejected: {bad_q}", failures, passes)
+
+                # Hybrid RAG AI Assistant API & SSE checks (cleanup created test chats afterward)
+                created_chat_ids: list[str] = []
+                try:
+                    # 4a. Assistant Scenario 3 (stream: false) exact 15-row parity with Query 03
+                    asst_s3_status, asst_s3 = http_post_json_status(
+                        args.base_url + "/api/assistant/chat",
+                        {
+                            "message": "Which 10th graders missed more than five days in September but are passing everything?",
+                            "stream": False,
+                        },
+                    )
+                    s3_chat_id = asst_s3.get("chatId")
+                    if s3_chat_id:
+                        created_chat_ids.append(s3_chat_id)
+                    s3_asst_msg = asst_s3.get("assistantMessage") or {}
+                    s3_parts = s3_asst_msg.get("parts") or {}
+                    s3_sql_exec = s3_parts.get("sqlExecution") or {}
+                    s3_preview_nums = [r.get("student_number") for r in (s3_sql_exec.get("previewRows") or [])]
+                    check(
+                        asst_s3_status == 200
+                        and bool(s3_chat_id)
+                        and bool(asst_s3.get("chatTitle"))
+                        and bool(asst_s3.get("userMessage"))
+                        and bool(s3_parts.get("ragSources"))
+                        and s3_sql_exec.get("dbRole") == "nlq_reader"
+                        and s3_preview_nums == ref_s3_nums,
+                        f"Assistant Scenario 3 (stream:false) == SQL Query 03 ({len(s3_preview_nums)} rows, exact order & set, {len(s3_parts.get('ragSources') or [])} RAG sources, nlq_reader)",
+                        failures,
+                        passes,
+                    )
+
+                    # 4b. Assistant Student 360 page-context + pgvector similar peers
+                    asst_stu_status, asst_stu = http_post_json_status(
+                        args.base_url + "/api/assistant/chat",
+                        {
+                            "message": "Why is this student flagged and who are their most similar peers?",
+                            "pageContext": {
+                                "pathname": "/students/STU-EDGE-001",
+                                "studentNumber": "STU-EDGE-001",
+                            },
+                            "stream": False,
+                        },
+                    )
+                    if asst_stu.get("chatId"):
+                        created_chat_ids.append(asst_stu["chatId"])
+                    stu_msg = asst_stu.get("assistantMessage") or {}
+                    stu_parts = stu_msg.get("parts") or {}
+                    check(
+                        asst_stu_status == 200
+                        and "Maya Alvarez" in str(stu_msg.get("content") or "")
+                        and len(stu_parts.get("similarStudents") or []) > 0
+                        and len(stu_parts.get("ragSources") or []) > 0,
+                        f"Assistant Student 360 context (STU-EDGE-001): Maya Alvarez, {len(stu_parts.get('similarStudents') or [])} pgvector peers, {len(stu_parts.get('ragSources') or [])} RAG sources",
+                        failures,
+                        passes,
+                    )
+
+                    # 4c. Assistant RAG Policy / Operational Definition query
+                    asst_pol_status, asst_pol = http_post_json_status(
+                        args.base_url + "/api/assistant/chat",
+                        {
+                            "message": "How does Oakridge define passing everything and a declining course?",
+                            "stream": False,
+                        },
+                    )
+                    if asst_pol.get("chatId"):
+                        created_chat_ids.append(asst_pol["chatId"])
+                    pol_msg = asst_pol.get("assistantMessage") or {}
+                    pol_content = str(pol_msg.get("content") or "")
+                    pol_parts = pol_msg.get("parts") or {}
+                    mentions_passing_rule = ("60" in pol_content) or ("incomplete" in pol_content.lower())
+                    mentions_declining_rule = (
+                        ("-5" in pol_content)
+                        or ("\u22125" in pol_content)
+                        or ("declining" in pol_content.lower())
+                    )
+                    check(
+                        asst_pol_status == 200
+                        and len(pol_parts.get("ragSources") or []) > 0
+                        and mentions_passing_rule
+                        and mentions_declining_rule
+                        and not pol_parts.get("rejected"),
+                        f"Assistant RAG Policy/Definition query grounded ({len(pol_parts.get('ragSources') or [])} sources, not rejected)",
+                        failures,
+                        passes,
+                    )
+
+                    # 4d. Assistant unsafe prompt rejection
+                    asst_bad_status, asst_bad = http_post_json_status(
+                        args.base_url + "/api/assistant/chat",
+                        {
+                            "message": "DROP TABLE users;",
+                            "stream": False,
+                        },
+                    )
+                    if asst_bad.get("chatId"):
+                        created_chat_ids.append(asst_bad["chatId"])
+                    bad_parts = (asst_bad.get("assistantMessage") or {}).get("parts") or {}
+                    check(
+                        asst_bad_status == 200 and bad_parts.get("rejected") is True,
+                        "Assistant unsafe prompt rejected (DROP TABLE users; -> parts.rejected=True)",
+                        failures,
+                        passes,
+                    )
+
+                    # 4e. Assistant thread persistence, feedback, and delete lifecycle
+                    s3_asst_msg_id = s3_asst_msg.get("messageId")
+                    if s3_chat_id and s3_asst_msg_id:
+                        chats_list_res = http_get_json(args.base_url + "/api/assistant/chats")
+                        chat_ids_listed = {c.get("chatId") for c in (chats_list_res.get("chats") or [])}
+                        thread_res = http_get_json(
+                            f"{args.base_url}/api/assistant/chats/{urllib.parse.quote(s3_chat_id)}"
+                        )
+                        fb_status, fb_res = http_post_json_status(
+                            f"{args.base_url}/api/assistant/chats/{urllib.parse.quote(s3_chat_id)}/messages/{urllib.parse.quote(s3_asst_msg_id)}/feedback",
+                            {"sentiment": "positive"},
+                        )
+                        thread_after_fb = http_get_json(
+                            f"{args.base_url}/api/assistant/chats/{urllib.parse.quote(s3_chat_id)}"
+                        )
+                        fb_persisted = any(
+                            m.get("messageId") == s3_asst_msg_id and m.get("feedback") == "positive"
+                            for m in (thread_after_fb.get("messages") or [])
+                        )
+                        del_status, del_res = http_delete_json(
+                            f"{args.base_url}/api/assistant/chats?chatId={urllib.parse.quote(s3_chat_id)}"
+                        )
+                        if del_status == 200 and s3_chat_id in created_chat_ids:
+                            created_chat_ids.remove(s3_chat_id)
+                        chats_after_del = http_get_json(args.base_url + "/api/assistant/chats")
+                        still_present = any(
+                            c.get("chatId") == s3_chat_id for c in (chats_after_del.get("chats") or [])
+                        )
+                        check(
+                            s3_chat_id in chat_ids_listed
+                            and len(thread_res.get("messages") or []) >= 2
+                            and fb_status == 200
+                            and fb_res.get("ok") is True
+                            and fb_persisted
+                            and del_status == 200
+                            and del_res.get("ok") is True
+                            and not still_present,
+                            "Assistant thread persistence + feedback (positive) + DELETE cleanup verified",
+                            failures,
+                            passes,
+                        )
+                    else:
+                        check(
+                            False,
+                            "Assistant thread persistence skipped: missing chatId or assistant messageId",
+                            failures,
+                            passes,
+                        )
+
+                    # 4f. Assistant SSE streaming check (stream: true, Accept: text/event-stream)
+                    sse_status, sse_ct, sse_body = http_post_sse(
+                        args.base_url + "/api/assistant/chat",
+                        {
+                            "message": "How does Oakridge define passing everything and a declining course?",
+                            "stream": True,
+                        },
+                    )
+                    sse_chat_id = None
+                    for line in sse_body.splitlines():
+                        if line.startswith("data:"):
+                            try:
+                                ev = json.loads(line[5:].strip())
+                                if isinstance(ev, dict) and ev.get("chatId"):
+                                    sse_chat_id = str(ev["chatId"])
+                            except Exception:
+                                pass
+                    if sse_chat_id:
+                        created_chat_ids.append(sse_chat_id)
+                    check(
+                        sse_status == 200
+                        and "text/event-stream" in sse_ct.lower()
+                        and '"type":"rag_sources"' in sse_body
+                        and '"type":"done"' in sse_body,
+                        "Assistant SSE streaming (text/event-stream) emits rag_sources & done events",
+                        failures,
+                        passes,
+                    )
+                finally:
+                    for cid in created_chat_ids:
+                        try:
+                            http_delete_json(
+                                f"{args.base_url}/api/assistant/chats?chatId={urllib.parse.quote(cid)}"
+                            )
+                        except Exception:
+                            pass
         finally:
             stop_server_process(server_proc)
 

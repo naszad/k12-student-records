@@ -16,16 +16,20 @@
     "verify:db": "node scripts/cli.mjs verify-db",
     "seed": "node scripts/cli.mjs seed",
     "risk": "node scripts/cli.mjs risk",
+    "rag:index": "node scripts/cli.mjs rag-index",
     "eval": "node scripts/cli.mjs eval",
     "capture-sql": "node scripts/cli.mjs capture-sql"
   },
   "dependencies": {
+    "drizzle-orm": "^0.41.0",
     "lucide-react": "^0.475.0",
     "next": "^15.3.0",
     "pg": "^8.14.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "drizzle-orm": "^0.41.0",
+    "react-markdown": "^10.1.0",
+    "recharts": "^3.11.3",
+    "remark-gfm": "^4.0.1",
     "zod": "^3.24.2"
   },
   "devDependencies": {
