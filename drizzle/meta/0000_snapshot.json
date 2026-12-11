@@ -1,0 +1,1450 @@
+{
+  "id": "eeb150b4-5c8b-4586-8b03-817e7f3a15ef",
+  "prevId": "00000000-0000-0000-0000-000000000000",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.academic_sessions": {
+      "name": "academic_sessions",
+      "schema": "",
+      "columns": {
+        "session_id": {
+          "name": "session_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "sourced_id": {
+          "name": "sourced_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_type": {
+          "name": "session_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "parent_session_id": {
+          "name": "parent_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "start_date": {
+          "name": "start_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_date": {
+          "name": "end_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "period_order": {
+          "name": "period_order",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "academic_sessions_parent_session_id_academic_sessions_session_id_fk": {
+          "name": "academic_sessions_parent_session_id_academic_sessions_session_id_fk",
+          "tableFrom": "academic_sessions",
+          "tableTo": "academic_sessions",
+          "columnsFrom": [
+            "parent_session_id"
+          ],
+          "columnsTo": [
+            "session_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "academic_sessions_sourced_id_unique": {
+          "name": "academic_sessions_sourced_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "sourced_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_academic_sessions_type": {
+          "name": "chk_academic_sessions_type",
+          "value": "\"academic_sessions\".\"session_type\" IN ('schoolYear', 'term', 'gradingPeriod')"
+        },
+        "chk_academic_sessions_dates": {
+          "name": "chk_academic_sessions_dates",
+          "value": "\"academic_sessions\".\"end_date\" >= \"academic_sessions\".\"start_date\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.attendance_records": {
+      "name": "attendance_records",
+      "schema": "",
+      "columns": {
+        "attendance_id": {
+          "name": "attendance_id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "student_id": {
+          "name": "student_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attendance_date": {
+          "name": "attendance_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "minutes_late": {
+          "name": "minutes_late",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "recorded_by": {
+          "name": "recorded_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "attendance_records_student_id_student_profiles_student_id_fk": {
+          "name": "attendance_records_student_id_student_profiles_student_id_fk",
+          "tableFrom": "attendance_records",
+          "tableTo": "student_profiles",
+          "columnsFrom": [
+            "student_id"
+          ],
+          "columnsTo": [
+            "student_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "attendance_records_attendance_date_school_calendar_calendar_date_fk": {
+          "name": "attendance_records_attendance_date_school_calendar_calendar_date_fk",
+          "tableFrom": "attendance_records",
+          "tableTo": "school_calendar",
+          "columnsFrom": [
+            "attendance_date"
+          ],
+          "columnsTo": [
+            "calendar_date"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "attendance_records_recorded_by_users_user_id_fk": {
+          "name": "attendance_records_recorded_by_users_user_id_fk",
+          "tableFrom": "attendance_records",
+          "tableTo": "users",
+          "columnsFrom": [
+            "recorded_by"
+          ],
+          "columnsTo": [
+            "user_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "uq_attendance_student_date": {
+          "name": "uq_attendance_student_date",
+          "nullsNotDistinct": false,
+          "columns": [
+            "student_id",
+            "attendance_date"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_attendance_status": {
+          "name": "chk_attendance_status",
+          "value": "\"attendance_records\".\"status\" IN ('present', 'tardy', 'absent_excused', 'absent_unexcused')"
+        },
+        "chk_attendance_minutes_late": {
+          "name": "chk_attendance_minutes_late",
+          "value": "(\"attendance_records\".\"status\" = 'tardy' AND \"attendance_records\".\"minutes_late\" > 0) OR (\"attendance_records\".\"status\" <> 'tardy' AND \"attendance_records\".\"minutes_late\" = 0)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.courses": {
+      "name": "courses",
+      "schema": "",
+      "columns": {
+        "course_id": {
+          "name": "course_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "sourced_id": {
+          "name": "sourced_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "course_code": {
+          "name": "course_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject": {
+          "name": "subject",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "grade_level_min": {
+          "name": "grade_level_min",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "grade_level_max": {
+          "name": "grade_level_max",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "credits": {
+          "name": "credits",
+          "type": "numeric(3, 2)",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "courses_org_id_orgs_org_id_fk": {
+          "name": "courses_org_id_orgs_org_id_fk",
+          "tableFrom": "courses",
+          "tableTo": "orgs",
+          "columnsFrom": [
+            "org_id"
+          ],
+          "columnsTo": [
+            "org_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "courses_sourced_id_unique": {
+          "name": "courses_sourced_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "sourced_id"
+          ]
+        },
+        "uq_courses_org_code": {
+          "name": "uq_courses_org_code",
+          "nullsNotDistinct": false,
+          "columns": [
+            "org_id",
+            "course_code"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_courses_grade_range": {
+          "name": "chk_courses_grade_range",
+          "value": "\"courses\".\"grade_level_min\" >= 0 AND \"courses\".\"grade_level_max\" <= 12 AND \"courses\".\"grade_level_max\" >= \"courses\".\"grade_level_min\""
+        },
+        "chk_courses_credits": {
+          "name": "chk_courses_credits",
+          "value": "\"courses\".\"credits\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.district_config": {
+      "name": "district_config",
+      "schema": "",
+      "columns": {
+        "config_key": {
+          "name": "config_key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "config_value": {
+          "name": "config_value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.enrollments": {
+      "name": "enrollments",
+      "schema": "",
+      "columns": {
+        "enrollment_id": {
+          "name": "enrollment_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "sourced_id": {
+          "name": "sourced_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "section_id": {
+          "name": "section_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_primary": {
+          "name": "is_primary",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "begin_date": {
+          "name": "begin_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_date": {
+          "name": "end_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "enrollments_section_id_sections_section_id_fk": {
+          "name": "enrollments_section_id_sections_section_id_fk",
+          "tableFrom": "enrollments",
+          "tableTo": "sections",
+          "columnsFrom": [
+            "section_id"
+          ],
+          "columnsTo": [
+            "section_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "enrollments_user_id_users_user_id_fk": {
+          "name": "enrollments_user_id_users_user_id_fk",
+          "tableFrom": "enrollments",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "user_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "enrollments_sourced_id_unique": {
+          "name": "enrollments_sourced_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "sourced_id"
+          ]
+        },
+        "uq_enrollments_section_user_role_begin": {
+          "name": "uq_enrollments_section_user_role_begin",
+          "nullsNotDistinct": false,
+          "columns": [
+            "section_id",
+            "user_id",
+            "role",
+            "begin_date"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_enrollments_role": {
+          "name": "chk_enrollments_role",
+          "value": "\"enrollments\".\"role\" IN ('student', 'teacher')"
+        },
+        "chk_enrollments_status": {
+          "name": "chk_enrollments_status",
+          "value": "\"enrollments\".\"status\" IN ('active', 'dropped', 'completed')"
+        },
+        "chk_enrollments_dates": {
+          "name": "chk_enrollments_dates",
+          "value": "\"enrollments\".\"end_date\" IS NULL OR \"enrollments\".\"end_date\" >= \"enrollments\".\"begin_date\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.grade_snapshots": {
+      "name": "grade_snapshots",
+      "schema": "",
+      "columns": {
+        "grade_snapshot_id": {
+          "name": "grade_snapshot_id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "enrollment_id": {
+          "name": "enrollment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "grading_period_id": {
+          "name": "grading_period_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "numeric_score": {
+          "name": "numeric_score",
+          "type": "numeric(5, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "missing_assignments": {
+          "name": "missing_assignments",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "recorded_by": {
+          "name": "recorded_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "grade_snapshots_enrollment_id_enrollments_enrollment_id_fk": {
+          "name": "grade_snapshots_enrollment_id_enrollments_enrollment_id_fk",
+          "tableFrom": "grade_snapshots",
+          "tableTo": "enrollments",
+          "columnsFrom": [
+            "enrollment_id"
+          ],
+          "columnsTo": [
+            "enrollment_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "grade_snapshots_grading_period_id_academic_sessions_session_id_fk": {
+          "name": "grade_snapshots_grading_period_id_academic_sessions_session_id_fk",
+          "tableFrom": "grade_snapshots",
+          "tableTo": "academic_sessions",
+          "columnsFrom": [
+            "grading_period_id"
+          ],
+          "columnsTo": [
+            "session_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "grade_snapshots_recorded_by_users_user_id_fk": {
+          "name": "grade_snapshots_recorded_by_users_user_id_fk",
+          "tableFrom": "grade_snapshots",
+          "tableTo": "users",
+          "columnsFrom": [
+            "recorded_by"
+          ],
+          "columnsTo": [
+            "user_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "uq_grade_snapshots_enrollment_period": {
+          "name": "uq_grade_snapshots_enrollment_period",
+          "nullsNotDistinct": false,
+          "columns": [
+            "enrollment_id",
+            "grading_period_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_grade_numeric_score": {
+          "name": "chk_grade_numeric_score",
+          "value": "\"grade_snapshots\".\"numeric_score\" >= 0.00 AND \"grade_snapshots\".\"numeric_score\" <= 100.00"
+        },
+        "chk_grade_missing_assignments": {
+          "name": "chk_grade_missing_assignments",
+          "value": "\"grade_snapshots\".\"missing_assignments\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.nl_query_logs": {
+      "name": "nl_query_logs",
+      "schema": "",
+      "columns": {
+        "query_log_id": {
+          "name": "query_log_id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "asked_by": {
+          "name": "asked_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "natural_question": {
+          "name": "natural_question",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "interpreted_intent": {
+          "name": "interpreted_intent",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "generated_sql": {
+          "name": "generated_sql",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "translator_mode": {
+          "name": "translator_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "execution_ms": {
+          "name": "execution_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "row_count": {
+          "name": "row_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "error_message": {
+          "name": "error_message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "nl_query_logs_asked_by_users_user_id_fk": {
+          "name": "nl_query_logs_asked_by_users_user_id_fk",
+          "tableFrom": "nl_query_logs",
+          "tableTo": "users",
+          "columnsFrom": [
+            "asked_by"
+          ],
+          "columnsTo": [
+            "user_id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "chk_nl_query_status": {
+          "name": "chk_nl_query_status",
+          "value": "\"nl_query_logs\".\"status\" IN ('success', 'rejected', 'error')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.orgs": {
+      "name": "orgs",
+      "schema": "",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "sourced_id": {
+          "name": "sourced_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "org_type": {
+          "name": "org_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "school_level": {
+          "name": "school_level",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "parent_org_id": {
+          "name": "parent_org_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "orgs_parent_org_id_orgs_org_id_fk": {
+          "name": "orgs_parent_org_id_orgs_org_id_fk",
+          "tableFrom": "orgs",
+          "tableTo": "orgs",
+          "columnsFrom": [
+            "parent_org_id"
+          ],
+          "columnsTo": [
+            "org_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "orgs_sourced_id_unique": {
+          "name": "orgs_sourced_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "sourced_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_orgs_type": {
+          "name": "chk_orgs_type",
+          "value": "\"orgs\".\"org_type\" IN ('district', 'school')"
+        },
+        "chk_orgs_school_level": {
+          "name": "chk_orgs_school_level",
+          "value": "(\"orgs\".\"org_type\" = 'district' AND \"orgs\".\"school_level\" IS NULL) OR (\"orgs\".\"org_type\" = 'school' AND \"orgs\".\"school_level\" IN ('k8', 'high'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.risk_model_runs": {
+      "name": "risk_model_runs",
+      "schema": "",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "as_of_date": {
+          "name": "as_of_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model_version": {
+          "name": "model_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "algorithm": {
+          "name": "algorithm",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cv_roc_auc": {
+          "name": "cv_roc_auc",
+          "type": "numeric(5, 4)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cv_pr_auc": {
+          "name": "cv_pr_auc",
+          "type": "numeric(5, 4)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "feature_weights": {
+          "name": "feature_weights",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.school_calendar": {
+      "name": "school_calendar",
+      "schema": "",
+      "columns": {
+        "calendar_date": {
+          "name": "calendar_date",
+          "type": "date",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "term_id": {
+          "name": "term_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_instructional": {
+          "name": "is_instructional",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "day_label": {
+          "name": "day_label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "school_calendar_term_id_academic_sessions_session_id_fk": {
+          "name": "school_calendar_term_id_academic_sessions_session_id_fk",
+          "tableFrom": "school_calendar",
+          "tableTo": "academic_sessions",
+          "columnsFrom": [
+            "term_id"
+          ],
+          "columnsTo": [
+            "session_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sections": {
+      "name": "sections",
+      "schema": "",
+      "columns": {
+        "section_id": {
+          "name": "section_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "sourced_id": {
+          "name": "sourced_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "course_id": {
+          "name": "course_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "term_id": {
+          "name": "term_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "school_id": {
+          "name": "school_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "section_code": {
+          "name": "section_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "period_number": {
+          "name": "period_number",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "room": {
+          "name": "room",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "max_capacity": {
+          "name": "max_capacity",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "sections_course_id_courses_course_id_fk": {
+          "name": "sections_course_id_courses_course_id_fk",
+          "tableFrom": "sections",
+          "tableTo": "courses",
+          "columnsFrom": [
+            "course_id"
+          ],
+          "columnsTo": [
+            "course_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sections_term_id_academic_sessions_session_id_fk": {
+          "name": "sections_term_id_academic_sessions_session_id_fk",
+          "tableFrom": "sections",
+          "tableTo": "academic_sessions",
+          "columnsFrom": [
+            "term_id"
+          ],
+          "columnsTo": [
+            "session_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sections_school_id_orgs_org_id_fk": {
+          "name": "sections_school_id_orgs_org_id_fk",
+          "tableFrom": "sections",
+          "tableTo": "orgs",
+          "columnsFrom": [
+            "school_id"
+          ],
+          "columnsTo": [
+            "org_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sections_sourced_id_unique": {
+          "name": "sections_sourced_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "sourced_id"
+          ]
+        },
+        "uq_sections_school_term_code": {
+          "name": "uq_sections_school_term_code",
+          "nullsNotDistinct": false,
+          "columns": [
+            "school_id",
+            "term_id",
+            "section_code"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_sections_period": {
+          "name": "chk_sections_period",
+          "value": "\"sections\".\"period_number\" >= 1 AND \"sections\".\"period_number\" <= 8"
+        },
+        "chk_sections_capacity": {
+          "name": "chk_sections_capacity",
+          "value": "\"sections\".\"max_capacity\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.staff_profiles": {
+      "name": "staff_profiles",
+      "schema": "",
+      "columns": {
+        "staff_id": {
+          "name": "staff_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "employee_number": {
+          "name": "employee_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "department": {
+          "name": "department",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hire_date": {
+          "name": "hire_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "staff_profiles_staff_id_users_user_id_fk": {
+          "name": "staff_profiles_staff_id_users_user_id_fk",
+          "tableFrom": "staff_profiles",
+          "tableTo": "users",
+          "columnsFrom": [
+            "staff_id"
+          ],
+          "columnsTo": [
+            "user_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "staff_profiles_employee_number_unique": {
+          "name": "staff_profiles_employee_number_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "employee_number"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.student_profiles": {
+      "name": "student_profiles",
+      "schema": "",
+      "columns": {
+        "student_id": {
+          "name": "student_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "student_number": {
+          "name": "student_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "grade_level": {
+          "name": "grade_level",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "enrollment_date": {
+          "name": "enrollment_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prior_year_gpa": {
+          "name": "prior_year_gpa",
+          "type": "numeric(3, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "prior_attendance_rate": {
+          "name": "prior_attendance_rate",
+          "type": "numeric(5, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "counselor_id": {
+          "name": "counselor_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "student_profiles_student_id_users_user_id_fk": {
+          "name": "student_profiles_student_id_users_user_id_fk",
+          "tableFrom": "student_profiles",
+          "tableTo": "users",
+          "columnsFrom": [
+            "student_id"
+          ],
+          "columnsTo": [
+            "user_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "student_profiles_counselor_id_users_user_id_fk": {
+          "name": "student_profiles_counselor_id_users_user_id_fk",
+          "tableFrom": "student_profiles",
+          "tableTo": "users",
+          "columnsFrom": [
+            "counselor_id"
+          ],
+          "columnsTo": [
+            "user_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "student_profiles_student_number_unique": {
+          "name": "student_profiles_student_number_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "student_number"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_student_grade_level": {
+          "name": "chk_student_grade_level",
+          "value": "\"student_profiles\".\"grade_level\" >= 0 AND \"student_profiles\".\"grade_level\" <= 12"
+        },
+        "chk_student_prior_gpa": {
+          "name": "chk_student_prior_gpa",
+          "value": "\"student_profiles\".\"prior_year_gpa\" IS NULL OR (\"student_profiles\".\"prior_year_gpa\" >= 0.00 AND \"student_profiles\".\"prior_year_gpa\" <= 4.00)"
+        },
+        "chk_student_prior_att": {
+          "name": "chk_student_prior_att",
+          "value": "\"student_profiles\".\"prior_attendance_rate\" IS NULL OR (\"student_profiles\".\"prior_attendance_rate\" >= 0.0000 AND \"student_profiles\".\"prior_attendance_rate\" <= 1.0000)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.student_risk_assessments": {
+      "name": "student_risk_assessments",
+      "schema": "",
+      "columns": {
+        "assessment_id": {
+          "name": "assessment_id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "student_id": {
+          "name": "student_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "risk_score": {
+          "name": "risk_score",
+          "type": "numeric(5, 4)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_flagged": {
+          "name": "is_flagged",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "flag_reason_summary": {
+          "name": "flag_reason_summary",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "behavior_embedding": {
+          "name": "behavior_embedding",
+          "type": "vector(6)",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "student_risk_assessments_run_id_risk_model_runs_run_id_fk": {
+          "name": "student_risk_assessments_run_id_risk_model_runs_run_id_fk",
+          "tableFrom": "student_risk_assessments",
+          "tableTo": "risk_model_runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "run_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "student_risk_assessments_student_id_student_profiles_student_id_fk": {
+          "name": "student_risk_assessments_student_id_student_profiles_student_id_fk",
+          "tableFrom": "student_risk_assessments",
+          "tableTo": "student_profiles",
+          "columnsFrom": [
+            "student_id"
+          ],
+          "columnsTo": [
+            "student_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "uq_risk_assessment_run_student": {
+          "name": "uq_risk_assessment_run_student",
+          "nullsNotDistinct": false,
+          "columns": [
+            "run_id",
+            "student_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_risk_score_range": {
+          "name": "chk_risk_score_range",
+          "value": "\"student_risk_assessments\".\"risk_score\" >= 0.0000 AND \"student_risk_assessments\".\"risk_score\" <= 1.0000"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.student_risk_factors": {
+      "name": "student_risk_factors",
+      "schema": "",
+      "columns": {
+        "assessment_id": {
+          "name": "assessment_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "factor_code": {
+          "name": "factor_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "observed_value": {
+          "name": "observed_value",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contribution_score": {
+          "name": "contribution_score",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "explanation": {
+          "name": "explanation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "student_risk_factors_assessment_id_student_risk_assessments_assessment_id_fk": {
+          "name": "student_risk_factors_assessment_id_student_risk_assessments_assessment_id_fk",
+          "tableFrom": "student_risk_factors",
+          "tableTo": "student_risk_assessments",
+          "columnsFrom": [
+            "assessment_id"
+          ],
+          "columnsTo": [
+            "assessment_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "pk_student_risk_factors": {
+          "name": "pk_student_risk_factors",
+          "columns": [
+            "assessment_id",
+            "factor_code"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "sourced_id": {
+          "name": "sourced_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "given_name": {
+          "name": "given_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "family_name": {
+          "name": "family_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "users_org_id_orgs_org_id_fk": {
+          "name": "users_org_id_orgs_org_id_fk",
+          "tableFrom": "users",
+          "tableTo": "orgs",
+          "columnsFrom": [
+            "org_id"
+          ],
+          "columnsTo": [
+            "org_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "users_sourced_id_unique": {
+          "name": "users_sourced_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "sourced_id"
+          ]
+        },
+        "users_email_unique": {
+          "name": "users_email_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "email"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_users_role": {
+          "name": "chk_users_role",
+          "value": "\"users\".\"role\" IN ('student', 'teacher', 'counselor', 'administrator')"
+        },
+        "chk_users_status": {
+          "name": "chk_users_status",
+          "value": "\"users\".\"status\" IN ('active', 'inactive')"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}
