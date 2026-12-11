@@ -49,13 +49,13 @@ export default async function DashboardPage() {
       </header>
 
       {/* 5 Clean White KPI Cards */}
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fit,minmax(195px,1fr))]">
         <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
               Total Students
             </span>
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
               <Users className="h-4 w-4" />
             </span>
           </div>
@@ -68,11 +68,11 @@ export default async function DashboardPage() {
         </div>
 
         <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
               Scenario 1 At-Risk
             </span>
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
               <AlertTriangle className="h-4 w-4" />
             </span>
           </div>
@@ -85,11 +85,11 @@ export default async function DashboardPage() {
         </div>
 
         <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
               ML Flagged
             </span>
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-50 text-red-600">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600">
               <ShieldAlert className="h-4 w-4" />
             </span>
           </div>
@@ -104,11 +104,11 @@ export default async function DashboardPage() {
         </div>
 
         <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
               Active Sections
             </span>
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
               <Building2 className="h-4 w-4" />
             </span>
           </div>
@@ -119,11 +119,11 @@ export default async function DashboardPage() {
         </div>
 
         <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
               Demo Attendance
             </span>
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-green-50 text-green-600">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-green-50 text-green-600">
               <CalendarCheck className="h-4 w-4" />
             </span>
           </div>
@@ -137,15 +137,15 @@ export default async function DashboardPage() {
       </section>
 
       {/* 3 Acceptance Scenario Cards */}
-      <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+      <section className="grid grid-cols-1 gap-5 sm:grid-cols-[repeat(auto-fit,minmax(290px,1fr))]">
         {/* Scenario 1 */}
         <div className="flex flex-col justify-between rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
                 Scenario 1 · Early Warning
               </span>
-              <span className="text-xs font-semibold text-gray-500">
+              <span className="whitespace-nowrap text-xs font-semibold text-gray-500">
                 {data.scenario1Count} students
               </span>
             </div>
@@ -161,7 +161,7 @@ export default async function DashboardPage() {
           <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-4">
             <Link
               href="/early-warning"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700"
             >
               <span>Open Early Warning</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -179,11 +179,13 @@ export default async function DashboardPage() {
         {/* Scenario 2 */}
         <div className="flex flex-col justify-between rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
                 Scenario 2 · Grade Equity
               </span>
-              <span className="font-mono text-xs font-semibold text-gray-500">HS-ALG2</span>
+              <span className="whitespace-nowrap font-mono text-xs font-semibold text-gray-500">
+                HS-ALG2
+              </span>
             </div>
             <h2 className="mt-3 text-lg font-semibold text-gray-900">
               Section Equity Adjusted for Incoming GPA
@@ -203,7 +205,7 @@ export default async function DashboardPage() {
           <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-4">
             <Link
               href="/sections?courseCode=HS-ALG2"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700"
             >
               <span>Explore Section Equity</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -221,11 +223,11 @@ export default async function DashboardPage() {
         {/* Scenario 3 */}
         <div className="flex flex-col justify-between rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center rounded-full border border-green-200 bg-green-50 px-2.5 py-0.5 text-xs font-semibold text-green-800">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center whitespace-nowrap rounded-full border border-green-200 bg-green-50 px-2.5 py-0.5 text-xs font-semibold text-green-800">
                 Scenario 3 · Plain-English RAG
               </span>
-              <span className="text-xs font-semibold text-gray-500">
+              <span className="whitespace-nowrap text-xs font-semibold text-gray-500">
                 {data.scenario3Count} matching
               </span>
             </div>
@@ -253,7 +255,7 @@ export default async function DashboardPage() {
             />
             <Link
               href="/ask"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition-colors hover:bg-gray-50"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition-colors hover:bg-gray-50"
             >
               <TerminalSquare className="h-3.5 w-3.5 text-gray-500" />
               <span>SQL Workbench</span>
