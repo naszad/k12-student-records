@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { adminPool } from '@/db';
+import { getLlmRuntimeStatus } from '@/lib/nlq/llm-translator';
 import { AssistantChatSummary, AssistantPageContext } from '@/lib/rag/types';
 
 export const dynamic = 'force-dynamic';
@@ -90,7 +91,7 @@ export async function GET() {
     );
 
     const chats: AssistantChatSummary[] = res.rows.map(mapChatSummary);
-    return NextResponse.json({ chats });
+    return NextResponse.json({ chats, llm: getLlmRuntimeStatus() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to list assistant chats.' },

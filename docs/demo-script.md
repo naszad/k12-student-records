@@ -69,7 +69,7 @@ npm run dev
 
 ## 5. Acceptance Scenario 3 & Page-Contextual Hybrid RAG AI Assistant (5:30 – 8:00)
 - **Step A — Launch Scenario 3 Directly in the Persistent AI Assistant Sidebar:**
-  - Press **`Cmd/Ctrl+J`** (or click **"Ask in AI Sidebar"** on District Overview / the top-right **AI Assistant** trigger) to slide open the right rail.
+  - Press **`Cmd/Ctrl+J`** (or click the **AI Assistant** sidebar toggle in the left navigation rail / top-right corner) to slide open the right rail.
   - Click the **Scenario 3** starter prompt (or type):
     > *"Which 10th graders missed more than five days in September but are passing everything?"*
   - Walk through the streamed, inspectable response inside the sidebar:
@@ -77,9 +77,9 @@ npm run dev
     2. **Expand `Retrieved RAG Sources`:** Show the top retrieved chunks from `rag_documents` with their `doc_type`, `source_ref`, **`pgvector` HNSW cosine % (`vec`)**, and **`tsvector` GIN + vector Reciprocal Rank Fusion (`RRF`)** scores (citing the locked September 2025 and strict "passing everything" operational definitions).
     3. **Expand `Executed SQL · nlq_reader`:** Show the interpreted query, applied definition pills, exact read-only SQL wrapped in `LIMIT 200`, latency in ms, and one-click Copy button.
 - **Step B — Click Into Student 360 & Ask a Page-Contextual Follow-Up:**
-  - Navigate to **Maya Alvarez (`/students/STU-EDGE-001`)** (via a clickable student link or clicking **"Ask AI about Maya"** on her Student 360 profile, where you can also show her MP1→MP3 Recharts trajectory and 6-D `pgvector` behavioral peers).
-  - Point out the live context strip above the composer automatically updating to **`Context: Student 360 · STU-EDGE-001`**.
-  - Submit the contextual follow-up prompt (no need to repeat her name or ID):
+  - Navigate to **Maya Alvarez (`/students/STU-EDGE-001`)** via a clickable student link (where you can show her MP1→MP3 Recharts trajectory, factor attribution, and 6-D `pgvector` behavioral peers).
+  - Point out the live context strip above the sidebar composer automatically updating to **`Context: Student 360 · STU-EDGE-001`**.
+  - Submit the contextual follow-up prompt directly in the persistent AI Assistant Sidebar (no need to repeat her name or ID):
     > *"Why is this student flagged and who are their most similar peers?"*
   - Show how the assistant combines **Maya Alvarez's** live attendance (`16/20 = 80.0%`), declining courses, additive log-odds risk factors, **MTSS Tier 3 policy guidance** from `Retrieved RAG Sources`, and clickable **Similar Behavioral Peers (`pgvector`)** cards with cosine similarity percentages.
 - **Step C — Security & Audit Check (Optional Live Click):**

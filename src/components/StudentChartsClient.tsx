@@ -10,42 +10,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Sparkles, TrendingDown, TrendingUp } from 'lucide-react';
-import { useAssistantSidebar } from '@/context/AssistantSidebarContext';
+import { TrendingDown, TrendingUp } from 'lucide-react';
 
 export interface MarkingPeriodPoint {
   period: string;
   avgScore: number | null;
   courseCount: number;
-}
-
-interface StudentAskAIButtonProps {
-  studentName: string;
-  studentNumber: string;
-}
-
-export function StudentAskAIButton({
-  studentName,
-  studentNumber,
-}: StudentAskAIButtonProps) {
-  const { openWithPrompt } = useAssistantSidebar();
-  const firstName = studentName.trim().split(/\s+/)[0] || studentName;
-
-  return (
-    <button
-      type="button"
-      onClick={() =>
-        openWithPrompt(
-          `Summarize ${studentName} (${studentNumber})'s attendance, grade trends, risk factors, and most similar peers.`,
-          { autoSend: true },
-        )
-      }
-      className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1"
-    >
-      <Sparkles className="h-4 w-4" />
-      <span>Ask AI about {firstName}</span>
-    </button>
-  );
 }
 
 interface TooltipProps {

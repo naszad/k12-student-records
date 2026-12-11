@@ -6,11 +6,9 @@ import {
   ChevronDown,
   ChevronUp,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { FilterPill, RiskBadge, StudentAvatar } from '@/components/ui/Primitives';
-import { useAssistantSidebar } from '@/context/AssistantSidebarContext';
 import type { EarlyWarningRow } from '@/lib/queries';
 
 interface Props {
@@ -33,7 +31,6 @@ function deriveRiskTier(riskScore: number | null, isFlagged: boolean): string | 
 }
 
 export function EarlyWarningClient({ initialMode, initialRows, counts }: Props) {
-  const { openWithPrompt } = useAssistantSidebar();
   const [mode, setMode] = useState<'scenario1' | 'ml'>(initialMode);
   const [schoolId, setSchoolId] = useState<string>('all');
   const [gradeLevel, setGradeLevel] = useState<string>('all');
@@ -85,22 +82,6 @@ export function EarlyWarningClient({ initialMode, initialRows, counts }: Props) 
       setGradeLevel('all');
       void fetchFiltered(mode, 'all', 'all');
     }
-  }
-
-  function askAboutCohort() {
-    const scopeParts: string[] = [];
-    if (schoolId !== 'all') {
-      scopeParts.push(SCHOOL_LABELS[schoolId] ?? schoolId);
-    }
-    if (gradeLevel !== 'all') {
-      scopeParts.push(gradeLevel === '0' ? 'Grade K' : `Grade ${gradeLevel}`);
-    }
-    const scopeText = scopeParts.length > 0 ? ` in ${scopeParts.join(', ')}` : '';
-    const prompt =
-      mode === 'scenario1'
-        ? `Which students have attendance below 85% over the last 30 days and declining grades in at least two courses${scopeText}?`
-        : `Show flagged at-risk students${scopeText}`;
-    openWithPrompt(prompt, { autoSend: true, newChat: true });
   }
 
   return (
@@ -158,15 +139,6 @@ export function EarlyWarningClient({ initialMode, initialRows, counts }: Props) 
               ML Flagged · Logistic Regression ({counts.mlFlagged})
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={askAboutCohort}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
-          >
-            <Sparkles className="h-4 w-4" />
-            <span>Ask AI about Cohort</span>
-          </button>
         </div>
       </header>
 
@@ -421,20 +393,6 @@ export function EarlyWarningClient({ initialMode, initialRows, counts }: Props) 
                             ) : (
                               <ChevronDown className="h-3.5 w-3.5 text-gray-500" />
                             )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openWithPrompt(
-                                `Explain why ${r.studentName} (${r.studentNumber}) is flagged and find their most similar students.`,
-                                { autoSend: true },
-                              )
-                            }
-                            className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100"
-                          >
-                            <Sparkles className="h-3 w-3" />
-                            <span>Ask AI</span>
                           </button>
                         </div>
                       </td>

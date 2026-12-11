@@ -11,9 +11,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { BarChart3, Sparkles, TrendingDown, TrendingUp } from 'lucide-react';
+import { BarChart3, TrendingDown, TrendingUp } from 'lucide-react';
 import { GradeLetter } from '@/components/ui/Primitives';
-import { useAssistantSidebar } from '@/context/AssistantSidebarContext';
 import type { SectionEquityRow, SectionStratifiedRow } from '@/lib/queries';
 
 interface CourseOption {
@@ -107,7 +106,6 @@ export function SectionEquityClient({
   initialSections,
   initialStratified,
 }: Props) {
-  const { openWithPrompt } = useAssistantSidebar();
   const [courseCode, setCourseCode] = useState(initialCourseCode);
   const [sections, setSections] = useState<SectionEquityRow[]>(initialSections);
   const [stratified, setStratified] = useState<SectionStratifiedRow[]>(initialStratified);
@@ -191,16 +189,6 @@ export function SectionEquityClient({
     return map;
   }, [stratified]);
 
-  function askAboutCourse() {
-    const label = selectedCourse
-      ? `${courseCode} (${selectedCourse.title})`
-      : courseCode;
-    openWithPrompt(
-      `Compare grade distributions and OLS incoming-GPA adjusted residuals across sections of ${label}. Highlight which sections score highest or lowest relative to expectations.`,
-      { autoSend: true, newChat: true },
-    );
-  }
-
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -228,15 +216,6 @@ export function SectionEquityClient({
               </option>
             ))}
           </select>
-
-          <button
-            type="button"
-            onClick={askAboutCourse}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
-          >
-            <Sparkles className="h-4 w-4" />
-            <span>Ask AI about this Course</span>
-          </button>
         </div>
       </header>
 

@@ -31,7 +31,7 @@ This report documents automated verification (`python/verify_all.py`) and manual
 Verified after a clean `make reset` (wipe → `001_bootstrap.sql` → `0000_busy_quasar.sql` → `0001_rag_and_assistant.sql` → `002_views_and_roles.sql` → seed → risk scoring → `build_rag_index.py`) and clean production build (`npx tsc --noEmit`, `py_compile`, `npm run build` compiling all 17 app/API routes):
 
 - **`npm run verify:db` (`python/verify_all.py --skip-http`):** **`38 passed, 0 failed`** (all 31 original DB checks + 7 new RAG/Assistant schema, index & `nlq_reader` isolation checks).
-- **Full end-to-end suite (`make verify`):** **`63 passed, 0 failed`** (all 50 core checks + 13 RAG/Assistant DB, security, and live API/SSE checks; 0 active test chats remaining after cleanup).
+- **Full end-to-end suite (`make verify`):** **`64 passed, 0 failed`** (all 51 core + health/LLM status checks + 13 RAG/Assistant DB, security, and live API/SSE checks; 0 active test chats remaining after cleanup).
 
 ```text
 1. Verifying Schema, 3NF Hygiene, Calendar & Synthetic Data Distributions...
@@ -84,6 +84,7 @@ Verified after a clean `make reset` (wipe → `001_bootstrap.sql` → `0000_busy
   [PASS] GET /rosters -> HTTP 200 & expected content
   [PASS] GET /students/STU-EDGE-001 -> HTTP 200 & expected content
   [PASS] GET /api/health -> HTTP 200 & expected content
+  [PASS] /api/health exposes sanitized llm status (local:local-rag+semantic)
   [PASS] Scenario 1 API == SQL (132 students)
   [PASS] Scenario 2 API HS-ALG2 residuals == SQL Query 02
   [PASS] Scenario 3 NLQ == Independent Reference SQL Query 03 (15 rows, exact order & set match)
@@ -107,7 +108,7 @@ Verified after a clean `make reset` (wipe → `001_bootstrap.sql` → `0000_busy
 5. Verifying Risk Scoring Repeatability...
   [PASS] Risk scoring idempotent & deterministic (ROC-AUC=0.8902, flagged=339, EDGE-001=0.8426)
 
-=== Verification Summary: 63 passed, 0 failed ===
+=== Verification Summary: 64 passed, 0 failed ===
 ```
 
 ---

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { adminPool } from '@/db';
+import { getLlmRuntimeStatus } from '@/lib/nlq/llm-translator';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +13,7 @@ export async function GET() {
       ok: true,
       asOfDate: res.rows[0]?.as_of_date,
       students: res.rows[0]?.students,
+      llm: getLlmRuntimeStatus(),
     });
   } catch (err) {
     return NextResponse.json(

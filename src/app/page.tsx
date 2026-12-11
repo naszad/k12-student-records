@@ -9,7 +9,6 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react';
-import { OpenAssistantButton } from '@/components/OverviewQuickAskClient';
 import { OPERATIONAL_DEFINITIONS } from '@/lib/config';
 import { getDashboardSummary } from '@/lib/queries';
 
@@ -39,11 +38,6 @@ export default async function DashboardPage() {
             <span>Inspect STU-EDGE-001</span>
             <ArrowRight className="h-3.5 w-3.5 text-gray-400" />
           </Link>
-          <OpenAssistantButton
-            label="Ask AI Assistant"
-            variant="primary"
-            icon="sparkles"
-          />
         </div>
       </header>
 
@@ -165,13 +159,6 @@ export default async function DashboardPage() {
               <span>Open Early Warning</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
-            <OpenAssistantButton
-              label="Ask AI"
-              variant="secondary"
-              prompt="Which students have attendance below 85% over the last 30 days and declining grades in at least two courses?"
-              autoSend
-              newChat
-            />
           </div>
         </div>
 
@@ -209,13 +196,6 @@ export default async function DashboardPage() {
               <span>Explore Section Equity</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
-            <OpenAssistantButton
-              label="Ask AI"
-              variant="secondary"
-              prompt="Compare grade distributions across sections of Algebra II (HS-ALG2) after adjusting for incoming GPA."
-              autoSend
-              newChat
-            />
           </div>
         </div>
 
@@ -243,15 +223,11 @@ export default async function DashboardPage() {
               .
             </p>
           </div>
-          <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-4">
-            <OpenAssistantButton
-              label="Ask in AI Sidebar"
-              variant="primary"
-              className="px-3.5 py-2 text-xs font-semibold"
-              prompt="Which 10th graders missed more than five days in September but are passing everything?"
-              autoSend
-              newChat
-            />
+          <div className="mt-5 border-t border-gray-100 pt-4">
+            <p className="text-xs text-gray-500">
+              Open the <strong className="font-semibold text-gray-700">AI Assistant</strong>{' '}
+              sidebar (<kbd className="rounded border border-gray-200 bg-gray-50 px-1 py-0.5 font-mono text-[10px] text-gray-600">⌘J</kbd>) to query in plain English.
+            </p>
           </div>
         </div>
       </section>
