@@ -19,7 +19,7 @@ This report documents automated verification (`python/verify_all.py`) and manual
 ---
 
 ## 2. Acceptance Scenarios Summary & Cross-Check Parity
-- **Scenario 1 (`<85%` 30d att & `>=2` declining courses):** `132` matching students across `sql/queries/01_scenario1_attendance_and_declining_grades.sql`, view `v_scenario1_at_risk_students`, `/api/early-warning?mode=scenario1`, and `/ask` NLQ.
+- **Scenario 1 (`<85%` 30d att & `>=2` declining courses):** `132` matching students across `sql/queries/01_scenario1_attendance_and_declining_grades.sql`, view `v_scenario1_at_risk_students`, `/api/early-warning?mode=scenario1`, `/api/nlq`, and the AI Assistant Sidebar.
 - **Scenario 2 (Section grade equity adjusted for incoming GPA):** Multi-section courses show genuine raw-vs-adjusted separation; e.g. in `HS-ALG2`, `HS-ALG2-01` has raw mean `81.57` with incoming GPA `3.537` (`adjusted_residual = -2.80`), whereas `HS-ALG2-05` has raw mean `80.82` with incoming GPA `2.503` (`adjusted_residual = +5.32`).
 - **Scenario 3 (10th graders, `>5` Sept absences, passing all courses):** `15` matching students via both `/api/nlq` and `/api/assistant/chat` (`nlq_reader`), matching independent base-table query `sql/queries/03_scenario3_sept_absences_passing_10th.sql` **100% row-for-row and in exact sort order**.
 - **Hybrid RAG Corpus & Assistant Parity:** `python/build_rag_index.py` deterministically indexes **59 documents** across 6 categories (`schema_view: 10`, `operational_definition: 7`, `district_policy: 5`, `school_summary: 3`, `course_summary: 28`, `counselor_summary: 6`) with 64-D `pgvector` HNSW + weighted `tsvector` GIN (`0` NULL `tsv`, vocab `512` exported to `python/output/rag_embedding_model.json`). Student 360 page-context queries on `STU-EDGE-001` ground on `Maya Alvarez` + 5 `pgvector` peers + 4 RAG sources, policy queries ground on locked thresholds, unsafe prompts return `parts.rejected=True`, and thread persistence / feedback / SSE streaming pass with zero leaked test chats.
@@ -28,10 +28,10 @@ This report documents automated verification (`python/verify_all.py`) and manual
 
 ## 3. Automated Verification Suite Results (`python/verify_all.py`)
 
-Verified after a clean `make reset` (wipe → `001_bootstrap.sql` → `0000_busy_quasar.sql` → `0001_rag_and_assistant.sql` → `002_views_and_roles.sql` → seed → risk scoring → `build_rag_index.py`) and clean production build (`npx tsc --noEmit`, `py_compile`, `npm run build` compiling all 17 routes):
+Verified after a clean `make reset` (wipe → `001_bootstrap.sql` → `0000_busy_quasar.sql` → `0001_rag_and_assistant.sql` → `002_views_and_roles.sql` → seed → risk scoring → `build_rag_index.py`) and clean production build (`npx tsc --noEmit`, `py_compile`, `npm run build` compiling all 17 app/API routes):
 
 - **`npm run verify:db` (`python/verify_all.py --skip-http`):** **`38 passed, 0 failed`** (all 31 original DB checks + 7 new RAG/Assistant schema, index & `nlq_reader` isolation checks).
-- **Full end-to-end suite (`python/verify_all.py --base-url http://127.0.0.1:3012` against freshly built `.next`):** **`64 passed, 0 failed`** (all 51 original checks + 13 new checks: 7 DB/security + 6 live Assistant API/SSE checks; 0 active test chats remaining after cleanup).
+- **Full end-to-end suite (`make verify`):** **`63 passed, 0 failed`** (all 50 core checks + 13 RAG/Assistant DB, security, and live API/SSE checks; 0 active test chats remaining after cleanup).
 
 ```text
 1. Verifying Schema, 3NF Hygiene, Calendar & Synthetic Data Distributions...
@@ -77,11 +77,10 @@ Verified after a clean `make reset` (wipe → `001_bootstrap.sql` → `0000_busy
   [PASS] nlq_reader blocked: statement_timeout pg_sleep(6)
   [PASS] nlq_reader allowed: SELECT count(*) FROM rag_documents (59 rows)
 
-4. Verifying Live HTTP APIs, Scenarios 1-3 Parity, NLQ & Pages (http://127.0.0.1:3012)...
+4. Verifying Live HTTP APIs, Scenarios 1-3 Parity, NLQ & Pages (http://127.0.0.1:3000)...
   [PASS] GET / -> HTTP 200 & expected content
   [PASS] GET /early-warning -> HTTP 200 & expected content
   [PASS] GET /sections?courseCode=HS-ALG2 -> HTTP 200 & expected content
-  [PASS] GET /ask -> HTTP 200 & expected content
   [PASS] GET /rosters -> HTTP 200 & expected content
   [PASS] GET /students/STU-EDGE-001 -> HTTP 200 & expected content
   [PASS] GET /api/health -> HTTP 200 & expected content
@@ -108,26 +107,21 @@ Verified after a clean `make reset` (wipe → `001_bootstrap.sql` → `0000_busy
 5. Verifying Risk Scoring Repeatability...
   [PASS] Risk scoring idempotent & deterministic (ROC-AUC=0.8902, flagged=339, EDGE-001=0.8426)
 
-=== Verification Summary: 64 passed, 0 failed ===
+=== Verification Summary: 63 passed, 0 failed ===
 ```
 
 ---
 
-## 4. Static Build & Baseline UI Audit
+## 4. Static Build & Live Browser Verification
 - **Static & Production Build Checks (`feat/rag-assistant-sidebar-ui`):**
   - `npx tsc --noEmit`: exit `0`
   - `.venv/bin/python -m py_compile python/verify_all.py`: exit `0`
-  - `npm run build`: exit `0` (Next.js `15.5.29`, all 17 routes compiled cleanly, including `/api/assistant/chat`, `/api/assistant/chats`, `/api/assistant/chats/[chatId]`, and `/api/assistant/chats/[chatId]/messages/[messageId]/feedback`)
-- **Baseline Headless Browser Route Audit (Core 6 Pages):**
-  All six Next.js App Router pages were exercised against the production server using headless Chromium (Playwright) with zero console or page errors:
-
-```text
-[UI] / ok
-[UI] /early-warning ok
-[UI] /sections ok
-[UI] /ask ok (Scenario 3 + unsafe rejection)
-[UI] /rosters ok
-[UI] /students/STU-EDGE-001 ok
-UI Audit PASSED: 0 console errors, 0 uncaught page errors across all 6 routes.
-```
+  - `npm run build`: exit `0` (Next.js `15.5.29`, all 17 app/API routes compiled cleanly, including `/icon.svg`, `/api/assistant/chat`, `/api/assistant/chats`, `/api/assistant/chats/[chatId]`, and `/api/assistant/chats/[chatId]/messages/[messageId]/feedback`)
+- **Live Browser Verification (Core Views + Persistent AI Assistant Sidebar):**
+  All five core views plus the right-rail AI Assistant Sidebar were verified live in headless Chromium at `1440x900` with `0` browser console errors and `0` failed network requests:
+  - `/` (District Overview + Scenario 3 AI Assistant Sidebar flow with **Retrieved RAG Sources (4)** and **Executed SQL (`nlq_reader`, 15 rows)** drawers)
+  - `/early-warning` (Scenario 1 / ML Flagged table + factor attribution)
+  - `/sections?courseCode=HS-ALG2` (Recharts grouped bar chart + OLS section equity table)
+  - `/rosters` (Teacher Portal section rosters)
+  - `/students/STU-EDGE-001` (Maya Alvarez Student 360 + Recharts trend + contextual `Context: Student 360 · STU-EDGE-001` follow-up + Top 5 `pgvector` similar peers)
 

@@ -755,24 +755,3 @@ export async function getStudentProfileData(idOrNumber: string) {
     similarPeers: peersRes.rows,
   };
 }
-
-export async function getRecentNlQueryLogs(limit = 10) {
-  const res = await adminPool.query(
-    `
-    SELECT
-      query_log_id,
-      natural_question,
-      translator_mode,
-      execution_ms,
-      row_count,
-      status,
-      error_message,
-      created_at::text
-    FROM nl_query_logs
-    ORDER BY created_at DESC
-    LIMIT $1
-    `,
-    [limit],
-  );
-  return res.rows;
-}

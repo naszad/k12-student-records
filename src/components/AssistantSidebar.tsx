@@ -108,7 +108,6 @@ function getContextLabel(ctx: AssistantPageContext): string {
       : 'Section Equity';
   }
   if (ctx.pathname === '/rosters') return 'Teacher Rosters';
-  if (ctx.pathname === '/ask') return 'SQL Workbench';
   return 'District Overview';
 }
 
