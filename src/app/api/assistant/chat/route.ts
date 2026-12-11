@@ -295,6 +295,9 @@ export async function POST(req: NextRequest) {
               onSqlResult: (sqlExecution) => {
                 sendEvent({ type: 'sql_result', sqlExecution });
               },
+              onSqlExecutions: (sqlExecutions) => {
+                sendEvent({ type: 'sql_executions', sqlExecutions });
+              },
               onSimilarStudents: (similarStudents) => {
                 sendEvent({ type: 'similar_students', similarStudents });
               },

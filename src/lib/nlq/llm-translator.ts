@@ -1,3 +1,10 @@
+import { AssistantPageContext } from '@/lib/rag/types';
+import {
+  FULL_READONLY_SCHEMA_GUIDE,
+  RUN_READONLY_SQL_GEMINI_DECLARATION,
+  RUN_READONLY_SQL_OPENAI_TOOL,
+} from './schema-context';
+
 export interface LlmTranslationOutput {
   sql: string;
   interpretedQuestion: string;
@@ -11,21 +18,44 @@ export interface LlmRuntimeStatus {
   externalConfigured: boolean;
 }
 
-const SCHEMA_GUIDE = `
-PostgreSQL 17 Schema Summary (read-only views & tables available to nlq_reader):
-- v_student_attendance_summary(student_id, student_number, student_name, school_id, school_name, grade_level, prior_year_gpa, incoming_band, instructional_days_30d, attended_days_30d, missed_days_30d, unexcused_absences_30d, tardies_30d, attendance_rate_30d, sept_instructional_days, sept_missed_days, sept_unexcused_days, oct_missed_days, nov_missed_days, ytd_instructional_days, ytd_attended_days, ytd_missed_days, attendance_rate_ytd)
-- v_active_enrollment_grade_trends(enrollment_id, student_id, section_id, section_code, school_id, course_id, course_code, course_title, subject, snapshot_count, latest_period_id, latest_score, latest_letter, previous_period_id, previous_score, score_delta, is_declining, is_passing, is_incomplete, missing_assignments)
-- v_scenario1_at_risk_students(student_id, student_number, student_name, school_id, school_name, grade_level, attended_days_30d, instructional_days_30d, missed_days_30d, attendance_rate_30d, active_courses, declining_courses, failing_courses, incomplete_courses, mean_current_score, declining_course_details)
-- v_scenario2_section_grade_equity(course_id, course_code, course_title, section_id, section_code, school_id, school_name, period_number, teacher_name, graded_students, mean_raw_score, median_score, stddev_score, mean_incoming_gpa, expected_mean_score, adjusted_residual, pass_rate_pct, count_a, count_b, count_c, count_d, count_f)
-- v_latest_student_risk(assessment_id, run_id, as_of_date, model_version, student_id, student_number, student_name, school_id, school_name, grade_level, counselor_id, risk_score, is_flagged, flag_reason_summary)
+export interface AgenticSqlToolInput {
+  sql: string;
+  interpretedQuestion: string;
+  appliedDefinitions: string[];
+  limit?: number;
+}
 
-Operational Rules:
-- Reference date is demo_as_of_date() = 2025-11-14 (never CURRENT_DATE).
-- "Passing everything" means >=1 active enrollment, 0 incomplete enrollments (COUNT(latest_score) = COUNT(*)), and MIN(latest_score) >= 60.00.
-- "Declining course" means is_declining = TRUE (score_delta <= -5.00 across >=2 snapshots).
-- Output JSON ONLY with keys: {"interpretedQuestion": string, "appliedDefinitions": string[], "sql": string}.
-- SQL MUST be a single SELECT or WITH statement with NO comments and NO semicolons.
-`;
+export interface AgenticSqlToolOutput {
+  status: 'success' | 'rejected' | 'error';
+  sql: string;
+  interpretedQuestion: string;
+  appliedDefinitions: string[];
+  rowCount: number;
+  truncated: boolean;
+  executionMs: number;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  errorMessage?: string;
+}
+
+export interface AgenticAssistantResult {
+  text: string;
+  provider: 'openai' | 'gemini';
+  model: string;
+  executedQueries: AgenticSqlToolOutput[];
+}
+
+export interface TranslatorHistoryTurn {
+  role: 'user' | 'assistant';
+  content: string;
+  parts?: {
+    sqlExecution?: {
+      sql?: string;
+      interpretedQuestion?: string;
+      rowCount?: number;
+    } | null;
+  };
+}
 
 function getOpenAiConfig() {
   const apiKey = (process.env.OPENAI_API_KEY ?? '').trim();
@@ -82,9 +112,88 @@ export function getLlmRuntimeStatus(): LlmRuntimeStatus {
   };
 }
 
+function formatCompactToolResponse(toolOut: AgenticSqlToolOutput): string {
+  const cappedRows = toolOut.rows.slice(0, 30);
+  return JSON.stringify({
+    status: toolOut.status,
+    rowCount: toolOut.rowCount,
+    truncated: toolOut.truncated,
+    executionMs: toolOut.executionMs,
+    columns: toolOut.columns,
+    rows: cappedRows,
+    ...(toolOut.rows.length > 30
+      ? { note: `Showing first 30 of ${toolOut.rows.length} returned rows.` }
+      : {}),
+    ...(toolOut.errorMessage ? { errorMessage: toolOut.errorMessage } : {}),
+  });
+}
+
+function formatHistoryTurns(
+  history?: TranslatorHistoryTurn[],
+  limit = 6,
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  return (history ?? [])
+    .slice(-limit)
+    .filter((h) => h.content.trim().length > 0)
+    .map((h) => {
+      let text = h.content.slice(0, 1400);
+      const priorSql = h.parts?.sqlExecution?.sql;
+      if (h.role === 'assistant' && priorSql) {
+        const sqlExec = h.parts?.sqlExecution;
+        text += `\n[Prior SQL executed (${sqlExec?.rowCount ?? 0} rows): ${priorSql.slice(0, 500)}]`;
+      }
+      return {
+        role: h.role,
+        content: text,
+      };
+    });
+}
+
+function parseSqlToolArgs(rawArgs: unknown): AgenticSqlToolInput | null {
+  let obj: Record<string, unknown> | null = null;
+  if (typeof rawArgs === 'string') {
+    try {
+      const parsed = JSON.parse(rawArgs) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  } else if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+    obj = rawArgs as Record<string, unknown>;
+  }
+
+  if (!obj || typeof obj.sql !== 'string' || !obj.sql.trim()) {
+    return null;
+  }
+
+  const interpretedQuestion =
+    typeof obj.interpretedQuestion === 'string' && obj.interpretedQuestion.trim()
+      ? obj.interpretedQuestion.trim()
+      : 'Execute read-only SQL query against Oakridge USD database.';
+  const appliedDefinitions = Array.isArray(obj.appliedDefinitions)
+    ? obj.appliedDefinitions
+        .filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+        .slice(0, 8)
+    : [];
+  const limit =
+    typeof obj.limit === 'number' && Number.isFinite(obj.limit)
+      ? Math.min(200, Math.max(1, Math.floor(obj.limit)))
+      : undefined;
+
+  return {
+    sql: obj.sql,
+    interpretedQuestion,
+    appliedDefinitions,
+    limit,
+  };
+}
+
 export async function translateWithExternalLlm(
   question: string,
   ragContext?: string,
+  retryContext?: { priorSql: string; errorMessage: string },
 ): Promise<LlmTranslationOutput | null> {
   const provider = getConfiguredLlmProvider();
   if (!provider) return null;
@@ -92,7 +201,13 @@ export async function translateWithExternalLlm(
   const contextSection = ragContext?.trim()
     ? `\nRetrieved District Knowledge Context:\n${ragContext.trim()}\n`
     : '';
-  const userPrompt = `${SCHEMA_GUIDE}${contextSection}\nCounselor Question: ${question}`;
+  const retrySection = retryContext
+    ? `\nIMPORTANT: Your previous SQL query failed validation or PostgreSQL execution.\nPrevious SQL:\n${retryContext.priorSql}\nError:\n${retryContext.errorMessage}\nFix the exact syntax/column/table issue and return corrected JSON ONLY.\n`
+    : '';
+
+  const userPrompt = `${FULL_READONLY_SCHEMA_GUIDE}${contextSection}${retrySection}
+Output JSON ONLY with keys: {"interpretedQuestion": string, "appliedDefinitions": string[], "sql": string}.
+Counselor Question: ${question}`;
 
   if (provider === 'openai') {
     const { apiKey, model, baseUrl } = getOpenAiConfig();
@@ -111,7 +226,7 @@ export async function translateWithExternalLlm(
           {
             role: 'system',
             content:
-              'You translate K-12 counselor questions into safe read-only PostgreSQL SELECT queries.',
+              'You translate K-12 counselor and administrator questions into safe read-only PostgreSQL 17 SELECT or WITH queries.',
           },
           { role: 'user', content: userPrompt },
         ],
@@ -173,6 +288,418 @@ export async function translateWithExternalLlm(
       interpretedQuestion: parsed.interpretedQuestion,
       appliedDefinitions: parsed.appliedDefinitions ?? [],
       provider: 'gemini',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Multi-turn agentic SQL assistant for OpenAI & Gemini.
+ * Calls `run_readonly_sql` up to `maxToolCalls` times per turn with automatic
+ * PostgreSQL error recovery, multi-step exploration, and strict nlq_reader isolation.
+ */
+export async function runAgenticSqlAssistantWithExternalLlm(params: {
+  message: string;
+  pageContext?: AssistantPageContext;
+  ragContext?: string;
+  history?: TranslatorHistoryTurn[];
+  executeSqlTool: (input: AgenticSqlToolInput) => Promise<AgenticSqlToolOutput>;
+  onStatus?: (stage: string) => void;
+  maxToolCalls?: number;
+}): Promise<AgenticAssistantResult | null> {
+  const provider = getConfiguredLlmProvider();
+  if (!provider) return null;
+
+  const {
+    message,
+    pageContext,
+    ragContext,
+    history,
+    executeSqlTool,
+    onStatus,
+    maxToolCalls = 3,
+  } = params;
+
+  const systemInstruction = `You are the Oakridge Unified School District K-12 Counselor & Analytics AI Assistant.
+You can answer questions using BOTH retrieved knowledge documents AND live custom read-only SQL queries via the \`run_readonly_sql\` tool (executed strictly under PostgreSQL \`nlq_reader\`).
+
+${FULL_READONLY_SCHEMA_GUIDE}
+
+CRITICAL OPERATING GUIDELINES:
+1. Call \`run_readonly_sql\` whenever the user asks for ANY live database data, student/teacher/course/section/attendance/grade/calendar/enrollment/risk facts, aggregates, rankings, filters, OR follow-up refinements referencing previous query results.
+2. Never guess or fabricate numbers, student names, counts, scores, or dates. Base every quantitative claim strictly on \`run_readonly_sql\` tool output or retrieved RAG context.
+3. If \`run_readonly_sql\` returns a PostgreSQL error or unexpected 0 rows due to text spelling/filtering, inspect the schema/error or run an exploratory query (e.g., checking DISTINCT values or ILIKE) and call \`run_readonly_sql\` again with a corrected query.
+4. Only skip calling \`run_readonly_sql\` if the question is purely conceptual policy/definition/methodology guidance already completely answered in the Retrieved Knowledge Context.
+5. In your final response:
+   - Be concise, well-structured in Markdown, and helpful for a school counselor/administrator.
+   - Cite live database facts as [SQL] and knowledge chunks as [S1], [S2], etc.
+   - Format any student mentioned alongside a student_number as a clickable link: [Full Name](/students/<student_number>).
+   - If the user asked for rows shown in the inline preview table, summarize key findings and top items clearly (no need to dump 200 raw rows in prose).`;
+
+  const userTurnContent = [
+    `Counselor Question: ${message}`,
+    pageContext ? `Active Page Context: ${JSON.stringify(pageContext)}` : '',
+    ragContext?.trim() ? `Retrieved District Knowledge:\n${ragContext.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const recentHistory = formatHistoryTurns(history, 6);
+  const executedQueries: AgenticSqlToolOutput[] = [];
+  let toolCallsUsed = 0;
+
+  if (provider === 'openai') {
+    const { apiKey, model, baseUrl } = getOpenAiConfig();
+
+    type OpenAiMessage =
+      | { role: 'system' | 'user' | 'assistant'; content: string | null }
+      | {
+          role: 'assistant';
+          content: string | null;
+          tool_calls: Array<{
+            id: string;
+            type: 'function';
+            function: { name: string; arguments: string };
+          }>;
+        }
+      | { role: 'tool'; tool_call_id: string; content: string };
+
+    const messages: OpenAiMessage[] = [
+      { role: 'system', content: systemInstruction },
+      ...recentHistory,
+      { role: 'user', content: userTurnContent },
+    ];
+
+    for (let step = 0; step <= maxToolCalls; step++) {
+      const allowTools = toolCallsUsed < maxToolCalls;
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(25_000),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          messages,
+          ...(allowTools
+            ? {
+                tools: [RUN_READONLY_SQL_OPENAI_TOOL],
+                tool_choice: 'auto',
+              }
+            : {}),
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error(`OpenAI API returned HTTP ${res.status}`);
+      }
+
+      const data = (await res.json()) as {
+        choices?: Array<{
+          message?: {
+            role?: string;
+            content?: string | null;
+            tool_calls?: Array<{
+              id: string;
+              type: 'function';
+              function: { name: string; arguments: string };
+            }>;
+          };
+        }>;
+      };
+
+      const assistantMsg = data.choices?.[0]?.message;
+      if (!assistantMsg) return null;
+
+      const toolCalls = assistantMsg.tool_calls ?? [];
+      if (toolCalls.length > 0 && toolCallsUsed < maxToolCalls) {
+        messages.push({
+          role: 'assistant',
+          content: assistantMsg.content ?? null,
+          tool_calls: toolCalls,
+        });
+
+        for (const tc of toolCalls) {
+          if (tc.function?.name !== 'run_readonly_sql') {
+            messages.push({
+              role: 'tool',
+              tool_call_id: tc.id,
+              content: JSON.stringify({
+                status: 'rejected',
+                errorMessage: `Unknown tool "${tc.function?.name ?? 'unknown'}". Only run_readonly_sql is supported.`,
+              }),
+            });
+            continue;
+          }
+
+          if (toolCallsUsed >= maxToolCalls) {
+            messages.push({
+              role: 'tool',
+              tool_call_id: tc.id,
+              content: JSON.stringify({
+                status: 'rejected',
+                errorMessage: `Maximum ${maxToolCalls} SQL tool calls per turn reached; synthesize your answer from previous results.`,
+              }),
+            });
+            continue;
+          }
+
+          const parsedArgs = parseSqlToolArgs(tc.function.arguments);
+          if (!parsedArgs) {
+            toolCallsUsed += 1;
+            messages.push({
+              role: 'tool',
+              tool_call_id: tc.id,
+              content: JSON.stringify({
+                status: 'error',
+                errorMessage:
+                  'Invalid tool arguments: must supply non-empty "sql", "interpretedQuestion", and "appliedDefinitions".',
+              }),
+            });
+            continue;
+          }
+
+          toolCallsUsed += 1;
+          onStatus?.(
+            toolCallsUsed > 1
+              ? `Refining SQL query #${toolCallsUsed} (nlq_reader)...`
+              : 'Running custom read-only SQL (nlq_reader)...',
+          );
+
+          const out = await executeSqlTool(parsedArgs);
+          executedQueries.push(out);
+          messages.push({
+            role: 'tool',
+            tool_call_id: tc.id,
+            content: formatCompactToolResponse(out),
+          });
+        }
+
+        continue;
+      }
+
+      const finalText = assistantMsg.content?.trim();
+      if (finalText) {
+        return {
+          text: finalText,
+          provider: 'openai',
+          model,
+          executedQueries,
+        };
+      }
+    }
+
+    // Final synthesis pass without tools if loop exhausted tool budget
+    onStatus?.('Synthesizing answer...');
+    const finalRes = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(20_000),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        messages,
+      }),
+    });
+    if (!finalRes.ok) {
+      throw new Error(`OpenAI API returned HTTP ${finalRes.status}`);
+    }
+    const finalData = (await finalRes.json()) as {
+      choices?: Array<{ message?: { content?: string | null } }>;
+    };
+    const finalText = finalData.choices?.[0]?.message?.content?.trim();
+    if (!finalText) return null;
+    return {
+      text: finalText,
+      provider: 'openai',
+      model,
+      executedQueries,
+    };
+  }
+
+  if (provider === 'gemini') {
+    const { apiKey, model } = getGeminiConfig();
+
+    type GeminiPart =
+      | { text: string }
+      | { functionCall: { name: string; args?: Record<string, unknown> } }
+      | { functionResponse: { name: string; response: Record<string, unknown> } };
+
+    const contents: Array<{ role: 'user' | 'model'; parts: GeminiPart[] }> = [
+      ...recentHistory.map((h) => ({
+        role: (h.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
+        parts: [{ text: h.content }],
+      })),
+      { role: 'user', parts: [{ text: userTurnContent }] },
+    ];
+
+    for (let step = 0; step <= maxToolCalls; step++) {
+      const allowTools = toolCallsUsed < maxToolCalls;
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          signal: AbortSignal.timeout(25_000),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents,
+            ...(allowTools
+              ? {
+                  tools: [
+                    {
+                      functionDeclarations: [RUN_READONLY_SQL_GEMINI_DECLARATION],
+                    },
+                  ],
+                }
+              : {}),
+            generationConfig: { temperature: 0.1 },
+          }),
+        },
+      );
+
+      if (!res.ok) {
+        throw new Error(`Gemini API returned HTTP ${res.status}`);
+      }
+
+      const data = (await res.json()) as {
+        candidates?: Array<{
+          content?: {
+            parts?: GeminiPart[];
+          };
+        }>;
+      };
+
+      const candParts = data.candidates?.[0]?.content?.parts ?? [];
+      if (candParts.length === 0) return null;
+
+      const fnCalls = candParts.filter(
+        (p): p is { functionCall: { name: string; args?: Record<string, unknown> } } =>
+          'functionCall' in p && Boolean(p.functionCall),
+      );
+
+      if (fnCalls.length > 0 && toolCallsUsed < maxToolCalls) {
+        contents.push({ role: 'model', parts: candParts });
+        const responseParts: GeminiPart[] = [];
+
+        for (const p of fnCalls) {
+          const fc = p.functionCall;
+          if (fc.name !== 'run_readonly_sql') {
+            responseParts.push({
+              functionResponse: {
+                name: fc.name,
+                response: {
+                  status: 'rejected',
+                  errorMessage: `Unknown tool "${fc.name}". Only run_readonly_sql is supported.`,
+                },
+              },
+            });
+            continue;
+          }
+
+          if (toolCallsUsed >= maxToolCalls) {
+            responseParts.push({
+              functionResponse: {
+                name: fc.name,
+                response: {
+                  status: 'rejected',
+                  errorMessage: `Maximum ${maxToolCalls} SQL tool calls per turn reached.`,
+                },
+              },
+            });
+            continue;
+          }
+
+          const parsedArgs = parseSqlToolArgs(fc.args);
+          if (!parsedArgs) {
+            toolCallsUsed += 1;
+            responseParts.push({
+              functionResponse: {
+                name: fc.name,
+                response: {
+                  status: 'error',
+                  errorMessage: 'Invalid arguments for run_readonly_sql.',
+                },
+              },
+            });
+            continue;
+          }
+
+          toolCallsUsed += 1;
+          onStatus?.(
+            toolCallsUsed > 1
+              ? `Refining SQL query #${toolCallsUsed} (nlq_reader)...`
+              : 'Running custom read-only SQL (nlq_reader)...',
+          );
+
+          const out = await executeSqlTool(parsedArgs);
+          executedQueries.push(out);
+          responseParts.push({
+            functionResponse: {
+              name: fc.name,
+              response: JSON.parse(formatCompactToolResponse(out)) as Record<string, unknown>,
+            },
+          });
+        }
+
+        contents.push({ role: 'user', parts: responseParts });
+        continue;
+      }
+
+      const finalText = candParts
+        .filter((p): p is { text: string } => 'text' in p && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('')
+        .trim();
+
+      if (finalText) {
+        return {
+          text: finalText,
+          provider: 'gemini',
+          model,
+          executedQueries,
+        };
+      }
+    }
+
+    onStatus?.('Synthesizing answer...');
+    const finalRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        signal: AbortSignal.timeout(20_000),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents,
+          generationConfig: { temperature: 0.1 },
+        }),
+      },
+    );
+    if (!finalRes.ok) {
+      throw new Error(`Gemini API returned HTTP ${finalRes.status}`);
+    }
+    const finalData = (await finalRes.json()) as {
+      candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
+    };
+    const finalText = (finalData.candidates?.[0]?.content?.parts ?? [])
+      .filter((p): p is { text: string } => 'text' in p && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('')
+      .trim();
+
+    if (!finalText) return null;
+    return {
+      text: finalText,
+      provider: 'gemini',
+      model,
+      executedQueries,
     };
   }
 
@@ -328,5 +855,3 @@ export async function generateChatTitleWithExternalLlm(
 
   return null;
 }
-
-

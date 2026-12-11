@@ -71,7 +71,20 @@ function formatCellValue(col: string, value: unknown): string {
     }
     return Number.isInteger(value) ? String(value) : value.toFixed(2);
   }
+  if (value instanceof Date) {
+    return value.toISOString().slice(0, 10);
+  }
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
   const str = String(value);
+  if (/^\d{4}-\d{2}-\d{2}T00:00:00(?:\.000)?Z$/.test(str)) {
+    return str.slice(0, 10);
+  }
   if (/^-?\d+\.\d{3,}$/.test(str)) {
     const parsed = Number(str);
     if (!Number.isNaN(parsed)) {
@@ -135,7 +148,7 @@ function InlineResultTable({
       ? sqlExecution.columns
       : Object.keys(rows[0] ?? {});
 
-  const visibleColumns = columns.slice(0, 6);
+  const visibleColumns = columns.slice(0, 12);
   const initialLimit = 6;
   const visibleRows = expanded ? rows : rows.slice(0, initialLimit);
   const hasMorePreview = rows.length > initialLimit;
@@ -346,17 +359,34 @@ function RagSourcesDrawer({ sources }: { sources: RagSourceItem[] }) {
 
 function SqlDisclosureDrawer({
   sqlExecution,
+  sqlExecutions,
 }: {
   sqlExecution: AssistantSqlExecution;
+  sqlExecutions?: AssistantSqlExecution[];
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [activeIdx, setActiveIdx] = useState<number | null>(null);
 
-  if (!sqlExecution?.sql) return null;
+  const queries = useMemo(() => {
+    if (sqlExecutions && sqlExecutions.length > 0) return sqlExecutions;
+    return sqlExecution?.sql ? [sqlExecution] : [];
+  }, [sqlExecution, sqlExecutions]);
+
+  if (queries.length === 0) return null;
+
+  const safeIdx =
+    activeIdx !== null && activeIdx >= 0 && activeIdx < queries.length
+      ? activeIdx
+      : queries.length - 1;
+  const activeQuery = queries[safeIdx] ?? sqlExecution;
+  if (!activeQuery?.sql) return null;
+
+  const totalMs = queries.reduce((sum, q) => sum + (q.executionMs || 0), 0);
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(sqlExecution.sql);
+      await navigator.clipboard.writeText(activeQuery.sql);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -374,11 +404,11 @@ function SqlDisclosureDrawer({
         <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
           <Terminal className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
           <span className="truncate">
-            Executed SQL ·{' '}
+            Executed SQL{queries.length > 1 ? ` (${queries.length} queries)` : ''} ·{' '}
             <span className="font-mono text-[11px] text-emerald-700">
-              {sqlExecution.dbRole || 'nlq_reader'}
+              {activeQuery.dbRole || 'nlq_reader'}
             </span>{' '}
-            · {sqlExecution.rowCount} rows · {sqlExecution.executionMs}ms
+            · {sqlExecution.rowCount} rows · {queries.length > 1 ? totalMs : activeQuery.executionMs}ms
           </span>
         </span>
         <ChevronDown
@@ -390,21 +420,43 @@ function SqlDisclosureDrawer({
 
       {open && (
         <div className="mt-1.5 space-y-2 rounded-md border border-gray-200 bg-white p-2.5 text-xs">
-          {sqlExecution.interpretedQuestion && (
+          {queries.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1 border-b border-gray-100 pb-2">
+              {queries.map((q, idx) => (
+                <button
+                  key={`${idx}-${q.executionMs}`}
+                  type="button"
+                  onClick={() => {
+                    setActiveIdx(idx);
+                    setCopied(false);
+                  }}
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                    idx === safeIdx
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                  }`}
+                >
+                  Query {idx + 1} ({q.rowCount}r)
+                </button>
+              ))}
+            </div>
+          )}
+
+          {activeQuery.interpretedQuestion && (
             <div>
               <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
                 Interpreted Query
               </div>
               <p className="mt-0.5 text-gray-800">
-                {sqlExecution.interpretedQuestion}
+                {activeQuery.interpretedQuestion}
               </p>
             </div>
           )}
 
-          {sqlExecution.appliedDefinitions &&
-            sqlExecution.appliedDefinitions.length > 0 && (
+          {activeQuery.appliedDefinitions &&
+            activeQuery.appliedDefinitions.length > 0 && (
               <div className="flex flex-wrap gap-1">
-                {sqlExecution.appliedDefinitions.map((def, i) => (
+                {activeQuery.appliedDefinitions.map((def, i) => (
                   <span
                     key={i}
                     className="rounded-full border border-blue-100 bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700"
@@ -418,7 +470,7 @@ function SqlDisclosureDrawer({
           <div className="relative overflow-hidden rounded-md bg-slate-900 text-slate-100">
             <div className="flex items-center justify-between border-b border-slate-800 px-2.5 py-1 text-[10px] text-slate-400">
               <span className="font-mono">
-                {sqlExecution.translatorMode || 'local-semantic'} · READ ONLY
+                {activeQuery.translatorMode || 'local-semantic'} · READ ONLY · {activeQuery.rowCount} rows · {activeQuery.executionMs}ms
               </span>
               <button
                 type="button"
@@ -439,7 +491,7 @@ function SqlDisclosureDrawer({
               </button>
             </div>
             <pre className="k12-scrollbar max-h-48 overflow-auto p-2.5 font-mono text-[11px] leading-relaxed">
-              <code>{sqlExecution.sql}</code>
+              <code>{activeQuery.sql}</code>
             </pre>
           </div>
         </div>
@@ -993,6 +1045,15 @@ export function AssistantSidebar() {
                 parts: { ...m.parts, sqlExecution: sqlExec },
               }));
             }
+          } else if (evType === 'sql_executions') {
+            const list = (ev.sqlExecutions ??
+              ev.data) as AssistantSqlExecution[] | undefined;
+            if (Array.isArray(list)) {
+              updateStreamingAssistant((m) => ({
+                ...m,
+                parts: { ...m.parts, sqlExecutions: list },
+              }));
+            }
           } else if (evType === 'similar_students') {
             const peers = (ev.similarStudents ??
               ev.students ??
@@ -1328,9 +1389,10 @@ export function AssistantSidebar() {
               </div>
 
               <p className="mt-3 text-xs leading-relaxed text-gray-600">
-                Ask plain-English questions about attendance, grades, early
-                warning cohorts, section equity, district policies, or the
-                student currently on screen.
+                Ask plain-English questions—or run read-only{' '}
+                <span className="font-mono text-[11px] text-gray-800">SELECT</span>{' '}
+                queries—about attendance, grades, courses, teachers, section equity,
+                district policies, or the student on screen.
               </p>
 
               <div className="mt-4 space-y-2">
@@ -1464,6 +1526,7 @@ export function AssistantSidebar() {
                         {parts.sqlExecution && parts.sqlExecution.sql && (
                           <SqlDisclosureDrawer
                             sqlExecution={parts.sqlExecution}
+                            sqlExecutions={parts.sqlExecutions}
                           />
                         )}
 

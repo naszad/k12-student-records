@@ -2,7 +2,15 @@ export type NlqIntentType =
   | 'student_filter'
   | 'section_comparison'
   | 'counselor_caseload'
-  | 'school_summary';
+  | 'school_summary'
+  | 'course_catalog'
+  | 'teacher_sections'
+  | 'section_schedule'
+  | 'calendar_days'
+  | 'dropped_enrollments'
+  | 'tardy_leaders'
+  | 'gpa_ranking'
+  | 'risk_model_summary';
 
 export type ComparisonOp = '>' | '>=' | '<' | '<=' | '=';
 
@@ -43,6 +51,12 @@ export interface InterpretedIntent {
     minScore?: number;
   };
   courseCode?: string;
+  subjectFilter?: string;
+  departmentFilter?: string;
+  periodNumber?: number;
+  sortDirection?: 'asc' | 'desc';
+  calendarMode?: 'non_instructional' | 'monthly_counts';
+  courseRankBy?: 'pass_rate' | 'mean_score' | 'enrollment';
   limit?: number;
 }
 
@@ -54,7 +68,7 @@ export interface NLQResponse {
   intent: InterpretedIntent | null;
   sql: string | null;
   boundedSql: string | null;
-  translatorMode: 'local-semantic' | 'openai' | 'gemini';
+  translatorMode: 'local-semantic' | 'openai' | 'gemini' | 'direct-sql';
   dbRole: string;
   executionMs: number;
   rowCount: number;
