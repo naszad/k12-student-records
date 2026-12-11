@@ -87,7 +87,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           type="button"
           onClick={toggleOpen}
           aria-label="Open AI Assistant"
-          className="fixed top-5 right-6 z-40 hidden items-center gap-2 rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 shadow-sm transition-all hover:border-blue-300 hover:bg-gray-50 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 lg:inline-flex"
+          className="fixed bottom-6 right-6 z-40 hidden items-center gap-2 rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 shadow-md transition-all hover:border-blue-300 hover:bg-gray-50 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 lg:inline-flex"
         >
           <MessagesSquare className="h-4 w-4 text-blue-600" />
           <span>AI Assistant</span>
