@@ -25,6 +25,15 @@ CREATE INDEX IF NOT EXISTS idx_grade_snapshots_enrollment_period
 CREATE INDEX IF NOT EXISTS idx_student_risk_assessments_embedding
   ON student_risk_assessments USING hnsw (behavior_embedding vector_cosine_ops);
 
+CREATE INDEX IF NOT EXISTS idx_rag_documents_tsv
+  ON rag_documents USING gin (tsv);
+
+CREATE INDEX IF NOT EXISTS idx_rag_documents_embedding
+  ON rag_documents USING hnsw (embedding vector_cosine_ops);
+
+CREATE INDEX IF NOT EXISTS idx_assistant_messages_chat_created
+  ON assistant_messages (chat_id, created_at);
+
 -- 2. Operational helper functions (ensures zero derived-attribute storage in base tables)
 CREATE OR REPLACE FUNCTION demo_as_of_date()
 RETURNS DATE
@@ -425,6 +434,10 @@ GRANT SELECT ON
   v_scenario2_section_grade_equity,
   v_latest_student_risk
 TO nlq_reader;
+
+GRANT SELECT ON rag_documents TO nlq_reader;
+
+REVOKE ALL ON assistant_chats, assistant_messages, assistant_message_feedback FROM nlq_reader;
 
 GRANT EXECUTE ON FUNCTION
   demo_as_of_date(),

@@ -1,4 +1,4 @@
-.PHONY: setup env db-up db-wait db-migrate seed risk eval reset verify verify-db capture-sql build dev
+.PHONY: setup env db-up db-wait db-migrate seed risk rag-index eval reset verify verify-db capture-sql build dev
 
 env:
 	node scripts/cli.mjs env
@@ -20,6 +20,9 @@ seed:
 
 risk:
 	node scripts/cli.mjs risk
+
+rag-index:
+	node scripts/cli.mjs rag-index
 
 eval:
 	node scripts/cli.mjs eval

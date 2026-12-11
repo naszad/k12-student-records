@@ -2,7 +2,202 @@
 @tailwind components;
 @tailwind utilities;
 
-body {
-  background-color: #f8fafc;
-  color: #0f172a;
+:root {
+  --background: #f3f4f6;
+  --surface: #ffffff;
+  --foreground: #111827;
+  --muted: #f9fafb;
+  --muted-foreground: #6b7280;
+  --border: #e5e7eb;
+  --sidebar-bg: #fafafa;
+  --sidebar-fg: #374151;
+  --sidebar-border: #e5e7eb;
+  --sidebar-accent: #eff6ff;
+  --primary-blue: #3b82f6;
+  --primary-blue-hover: #2563eb;
+  --radius: 0.625rem;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+
+  * {
+    border-color: var(--border);
+  }
+}
+
+/* Custom thin scrollbars for assistant rail and tables */
+.k12-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #d1d5db transparent;
+}
+
+.k12-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.k12-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.k12-scrollbar::-webkit-scrollbar-thumb {
+  background-color: #d1d5db;
+  border-radius: 9999px;
+}
+
+.k12-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: #9ca3af;
+}
+
+/* EntryPoint-inspired blinking typing indicator */
+.typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.typing-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: #3b82f6;
+  animation: typing-blink 1.4s infinite both;
+}
+
+.typing-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.typing-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes typing-blink {
+  0%,
+  80%,
+  100% {
+    opacity: 0.2;
+    transform: scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Clean prose styling for assistant markdown without requiring @tailwindcss/typography */
+.assistant-markdown {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: #111827;
+}
+
+.assistant-markdown p {
+  margin-top: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+
+.assistant-markdown p:first-child {
+  margin-top: 0;
+}
+
+.assistant-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.assistant-markdown ul,
+.assistant-markdown ol {
+  margin-top: 0.4rem;
+  margin-bottom: 0.4rem;
+  padding-left: 1.25rem;
+}
+
+.assistant-markdown ul {
+  list-style-type: disc;
+}
+
+.assistant-markdown ol {
+  list-style-type: decimal;
+}
+
+.assistant-markdown li {
+  margin-top: 0.15rem;
+  margin-bottom: 0.15rem;
+}
+
+.assistant-markdown strong {
+  font-weight: 600;
+  color: #111827;
+}
+
+.assistant-markdown h1,
+.assistant-markdown h2,
+.assistant-markdown h3 {
+  font-weight: 600;
+  color: #111827;
+  margin-top: 0.65rem;
+  margin-bottom: 0.3rem;
+}
+
+.assistant-markdown h3 {
+  font-size: 0.875rem;
+}
+
+.assistant-markdown code {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.78rem;
+  background-color: #e5e7eb;
+  color: #1f2937;
+  padding: 0.1rem 0.3rem;
+  border-radius: 0.25rem;
+}
+
+.assistant-markdown pre {
+  margin-top: 0.5rem;
+  margin-bottom: 0.5rem;
+  overflow-x: auto;
+  border-radius: 0.5rem;
+  background-color: #0f172a;
+  color: #f8fafc;
+  padding: 0.75rem;
+  font-size: 0.75rem;
+}
+
+.assistant-markdown pre code {
+  background-color: transparent;
+  color: inherit;
+  padding: 0;
+}
+
+.assistant-markdown blockquote {
+  border-left: 3px solid #93c5fd;
+  padding-left: 0.75rem;
+  color: #4b5563;
+  margin: 0.5rem 0;
+}
+
+.assistant-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.5rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.75rem;
+}
+
+.assistant-markdown th,
+.assistant-markdown td {
+  border: 1px solid #e5e7eb;
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+}
+
+.assistant-markdown th {
+  background-color: #f9fafb;
+  font-weight: 600;
+  color: #374151;
 }

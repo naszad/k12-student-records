@@ -171,6 +171,10 @@ async function main() {
       ensureEnvFile();
       runPythonScript(path.join('python', 'run_risk_scoring.py'));
       break;
+    case 'rag-index':
+      ensureEnvFile();
+      runPythonScript(path.join('python', 'build_rag_index.py'));
+      break;
     case 'eval':
       ensureEnvFile();
       runPythonScript(path.join('python', 'evaluate_risk_model.py'));
@@ -184,6 +188,7 @@ async function main() {
       runCommand(process.execPath, [path.join('scripts', 'setup-db.mjs')]);
       runPythonScript(path.join('python', 'seed.py'), ['--reset', '--seed', '333']);
       runPythonScript(path.join('python', 'run_risk_scoring.py'));
+      runPythonScript(path.join('python', 'build_rag_index.py'));
       break;
     case 'reset':
       ensureEnvFile();
@@ -193,6 +198,7 @@ async function main() {
       runCommand(process.execPath, [path.join('scripts', 'setup-db.mjs')]);
       runPythonScript(path.join('python', 'seed.py'), ['--reset', '--seed', '333']);
       runPythonScript(path.join('python', 'run_risk_scoring.py'));
+      runPythonScript(path.join('python', 'build_rag_index.py'));
       break;
     case 'verify':
       ensureEnvFile();

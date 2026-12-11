@@ -12,8 +12,9 @@ const FORBIDDEN_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
     reason: 'Administrative or side-effecting PostgreSQL system functions are forbidden.',
   },
   {
-    pattern: /\b(information_schema|pg_catalog|pg_roles|pg_shadow|pg_authid|nl_query_logs)\b/i,
-    reason: 'Access to system catalogs and audit logs is restricted.',
+    pattern:
+      /\b(information_schema|pg_catalog|pg_roles|pg_shadow|pg_authid|nl_query_logs|assistant_chats|assistant_messages|assistant_message_feedback)\b/i,
+    reason: 'Access to system catalogs, audit logs, and assistant conversation tables is restricted.',
   },
 ];
 

@@ -1,10 +1,11 @@
-import { sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 import {
   AnyPgColumn,
   bigserial,
   bigint,
   boolean,
   check,
+  customType,
   date,
   integer,
   jsonb,
@@ -16,8 +17,15 @@ import {
   timestamp,
   unique,
   uuid,
+  varchar,
   vector,
 } from 'drizzle-orm/pg-core';
+
+const tsvector = customType<{ data: string }>({
+  dataType() {
+    return 'tsvector';
+  },
+});
 
 // 1. district_config
 export const districtConfig = pgTable('district_config', {
@@ -407,6 +415,105 @@ export const nlQueryLogs = pgTable(
     check(
       'chk_nl_query_status',
       sql`${t.status} IN ('success', 'rejected', 'error')`,
+    ),
+  ],
+);
+
+// 17. rag_documents (Hybrid RAG knowledge corpus: tsvector FTS + pgvector 64-D embeddings)
+export const ragDocuments = pgTable('rag_documents', {
+  docId: varchar('doc_id', { length: 64 }).primaryKey(),
+  docType: varchar('doc_type', { length: 32 }).notNull(),
+  title: varchar('title', { length: 200 }).notNull(),
+  sourceRef: varchar('source_ref', { length: 160 }).notNull(),
+  content: text('content').notNull(),
+  metadata: jsonb('metadata')
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  tsv: tsvector('tsv').generatedAlwaysAs(
+    (): SQL =>
+      sql`setweight(to_tsvector('english', coalesce(title, '')), 'A') || setweight(to_tsvector('english', coalesce(content, '')), 'B')`,
+  ),
+  embedding: vector('embedding', { dimensions: 64 }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+// 18. assistant_chats (Persistent AI assistant conversation threads; isolated from nlq_reader)
+export const assistantChats = pgTable('assistant_chats', {
+  chatId: varchar('chat_id', { length: 64 }).primaryKey(),
+  title: varchar('title', { length: 120 }).notNull().default('New conversation'),
+  userId: varchar('user_id', { length: 64 })
+    .notNull()
+    .default('USR-COUN-004')
+    .references(() => users.userId, { onDelete: 'restrict' }),
+  pageContext: jsonb('page_context')
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
+});
+
+// 19. assistant_messages (Persistent assistant turns with structured RAG/SQL/action parts; isolated from nlq_reader)
+export const assistantMessages = pgTable(
+  'assistant_messages',
+  {
+    messageId: varchar('message_id', { length: 64 }).primaryKey(),
+    chatId: varchar('chat_id', { length: 64 })
+      .notNull()
+      .references(() => assistantChats.chatId, { onDelete: 'cascade' }),
+    role: varchar('role', { length: 16 }).notNull(),
+    content: text('content').notNull(),
+    parts: jsonb('parts')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    metadata: jsonb('metadata')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check(
+      'chk_assistant_messages_role',
+      sql`${t.role} IN ('user', 'assistant')`,
+    ),
+  ],
+);
+
+// 20. assistant_message_feedback (Per-message user feedback; isolated from nlq_reader)
+export const assistantMessageFeedback = pgTable(
+  'assistant_message_feedback',
+  {
+    feedbackId: varchar('feedback_id', { length: 64 }).primaryKey(),
+    messageId: varchar('message_id', { length: 64 })
+      .notNull()
+      .unique()
+      .references(() => assistantMessages.messageId, { onDelete: 'cascade' }),
+    userId: varchar('user_id', { length: 64 })
+      .notNull()
+      .default('USR-COUN-004')
+      .references(() => users.userId, { onDelete: 'restrict' }),
+    sentiment: varchar('sentiment', { length: 16 }).notNull(),
+    comment: text('comment'),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check(
+      'chk_assistant_feedback_sentiment',
+      sql`${t.sentiment} IN ('positive', 'neutral', 'negative')`,
     ),
   ],
 );
