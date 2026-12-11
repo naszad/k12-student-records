@@ -2,14 +2,13 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { BookOpen, Search, Sparkles, Users, X } from 'lucide-react';
+import { BookOpen, Search, Users, X } from 'lucide-react';
 import {
   FilterPill,
   GradeLetter,
   RiskBadge,
   StudentAvatar,
 } from '@/components/ui/Primitives';
-import { useAssistantSidebar } from '@/context/AssistantSidebarContext';
 import type { TeacherSectionRoster } from '@/lib/queries';
 
 interface TeacherOption {
@@ -46,7 +45,6 @@ export function RostersClient({
   initialTeacherId,
   initialSections,
 }: Props) {
-  const { openWithPrompt } = useAssistantSidebar();
   const [teacherId, setTeacherId] = useState(initialTeacherId);
   const [sections, setSections] = useState<TeacherSectionRoster[]>(initialSections);
   const [searchQuery, setSearchQuery] = useState('');
@@ -110,15 +108,6 @@ export function RostersClient({
     }));
   }, [sections, searchQuery]);
 
-  function askAboutTeacherRoster() {
-    const name = selectedTeacher?.name ?? 'this teacher';
-    const sectionCodes = sections.map((s) => s.sectionCode).join(', ');
-    openWithPrompt(
-      `Which students have attendance below 85% over the last 30 days and declining grades in at least two courses? (Reviewing rosters for ${name}: ${sectionCodes})`,
-      { autoSend: true, newChat: true },
-    );
-  }
-
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -132,15 +121,6 @@ export function RostersClient({
             grades, score deltas, and 30-day attendance.
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={askAboutTeacherRoster}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
-        >
-          <Sparkles className="h-4 w-4" />
-          <span>Ask AI about Roster</span>
-        </button>
       </header>
 
       {/* EntryPoint-Style Teacher Selector & KPI Toolbar Card */}

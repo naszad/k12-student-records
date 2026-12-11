@@ -24,7 +24,7 @@ function loadEnvMap() {
     if (eqIdx === -1) continue;
     const key = line.slice(0, eqIdx).trim();
     const val = line.slice(eqIdx + 1).trim();
-    if (!(key in envMap)) envMap[key] = val;
+    if (!envMap[key] && val) envMap[key] = val;
   }
   return envMap;
 }

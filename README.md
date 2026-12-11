@@ -44,7 +44,7 @@ make reset
 # Rebuild only the deterministic Hybrid RAG index & embedding model (or: npm run rag:index)
 make rag-index
 
-# Run end-to-end verification (63 checks; automatically launches & cleans up a local Next.js server if port 3000 is idle)
+# Run end-to-end verification (64 checks; automatically launches & cleans up a local Next.js server if port 3000 is idle)
 # (or: npm run verify)
 make verify
 
@@ -62,8 +62,8 @@ make eval
 
 ## UI & Persistent Hybrid RAG Assistant Architecture
 The web application uses a clean light-mode **EntryPoint-inspired 3-column push layout** (`Geist` + `Geist_Mono` typography, Tailwind CSS, Recharts):
-- **Fixed Left Navigation Rail (`240px`, `AppSidebar`):** Oakridge USD header, counselor profile card (`Elena Vance`), locked `As-Of: 2025-11-14` pill, Analytics views (`/` District Overview, `/early-warning` Early Warning, `/sections` Section Equity, `/rosters` Teacher Rosters), Counselor Tools (live `AI Assistant` toggle), and PostgreSQL/`pgvector`/`nlq_reader` status footer.
-- **Collapsible Persistent Right-Rail RAG AI Assistant (`420px`, `AssistantSidebar`, shortcut `Cmd/Ctrl+J`):** Available across every route with live page-context awareness (`Student 360`, `Section Equity`, `Early Warning`, `Teacher Rosters`), SSE streaming (`/api/assistant/chat`), multi-turn PostgreSQL thread persistence & per-message feedback (`assistant_chats`, `assistant_messages`, `assistant_message_feedback`), and inspectable **Result Preview**, **Similar Behavioral Peers (`pgvector`)**, **Retrieved RAG Sources** (`pgvector` HNSW cosine + `tsvector` GIN RRF), and **Executed SQL (`nlq_reader`)** drawers.
+- **Fixed Left Navigation Rail (`240px`, `AppSidebar`):** Oakridge USD header, counselor profile card (`Elena Vance`), locked `As-Of: 2025-11-14` pill, Analytics views (`/` District Overview, `/early-warning` Early Warning, `/sections` Section Equity, `/rosters` Teacher Rosters), Counselor Tools (`AI Assistant` sidebar toggle), and PostgreSQL/`pgvector`/`nlq_reader` status footer.
+- **Collapsible Persistent Right-Rail RAG AI Assistant (`420px`, `AssistantSidebar`, shortcut `Cmd/Ctrl+J`):** Toggled from the left sidebar, floating top-right `AI Assistant` trigger, or `Cmd/Ctrl+J` on any page with live page-context awareness (`Student 360`, `Section Equity`, `Early Warning`, `Teacher Rosters`), SSE streaming (`/api/assistant/chat`), multi-turn PostgreSQL thread persistence & per-message feedback (`assistant_chats`, `assistant_messages`, `assistant_message_feedback`), live LLM provider indicator (`Local RAG` vs. `OpenAI · gpt-4o-mini`), and inspectable **Result Preview**, **Similar Behavioral Peers (`pgvector`)**, **Retrieved RAG Sources** (`pgvector` HNSW cosine + `tsvector` GIN RRF), and **Executed SQL (`nlq_reader`)** drawers.
 
 ---
 
@@ -77,15 +77,14 @@ The web application uses a clean light-mode **EntryPoint-inspired 3-column push 
 
 ---
 
-## Optional External LLM Service for RAG Assistant & NL-to-SQL
-By default, the **Hybrid RAG AI Assistant Sidebar** (`/api/assistant/chat`) and underlying read-only NL-to-SQL API (`/api/nlq`) run **100% locally with zero external API keys**, combining deterministic 64-D TF-IDF+SVD `pgvector` HNSW + `tsvector` GIN RRF retrieval with the built-in compositional NL-to-SQL compiler (`src/lib/nlq/interpreter.ts` + `src/lib/nlq/sql-generator.ts`). To enable optional external LLM SQL translation and narrative synthesis (while preserving identical `sql-guard.ts` validation, `LIMIT 200` bounding, and PostgreSQL `nlq_reader` read-only enforcement), configure `.env`:
+## Connecting OpenAI (`OPENAI_API_KEY` / GitHub Secret)
+By default, the **Hybrid RAG AI Assistant Sidebar** (`/api/assistant/chat`) and `/api/nlq` run **100% locally with zero external API keys**, combining deterministic 64-D TF-IDF+SVD `pgvector` HNSW + `tsvector` GIN RRF retrieval with the built-in compositional NL-to-SQL compiler (`src/lib/nlq/interpreter.ts` + `src/lib/nlq/sql-generator.ts`).
 
-```env
-LLM_PROVIDER=openai          # or: gemini
-OPENAI_API_KEY=sk-...        # or GEMINI_API_KEY=...
-OPENAI_MODEL=gpt-4o-mini     # or GEMINI_MODEL=gemini-2.5-flash
-```
-If the external provider is unconfigured or errors, the pipeline falls back cleanly to deterministic local mode (`local-semantic`). Notice that in production K–12 deployments, sending real student records externally would require district DPA/FERPA compliance.
+Whenever **`OPENAI_API_KEY`** is present in the runtime environment, OpenAI (`gpt-4o-mini` by default; override via `OPENAI_MODEL` or `OPENAI_BASE_URL`) is **automatically enabled** for conversational synthesis, ad-hoc SQL translation, and smart thread naming while preserving `sql-guard.ts` validation, `LIMIT 200` bounding, and PostgreSQL `nlq_reader` read-only enforcement (set `LLM_PROVIDER=local` to force offline mode):
+
+1. **GitHub Actions CI (`.github/workflows/ci.yml`):** Add `OPENAI_API_KEY` under **Repository Settings → Secrets and variables → Actions → New repository secret**. CI runs deterministic offline `verify_all.py` checks cleanly and verifies `/api/health` activates OpenAI automatically when the secret is present.
+2. **GitHub Codespaces (`.devcontainer/devcontainer.json`):** Add `OPENAI_API_KEY` under **Settings → Secrets and variables → Codespaces** (or your personal GitHub **Settings → Codespaces → Secrets** scoped to `naszad/k12-student-records`) so Codespaces injects it into `process.env` automatically.
+3. **Local Machine (`.env`):** Copy `.env.example` to `.env`, uncomment `OPENAI_API_KEY=sk-...`, and restart `npm run dev` (or export `$env:OPENAI_API_KEY="sk-..."` in PowerShell). Notice that in production K–12 deployments, sending real student records externally would require district DPA/FERPA compliance.
 
 ---
 

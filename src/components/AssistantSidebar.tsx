@@ -469,12 +469,20 @@ function ActionLinksRow({ links }: { links: AssistantActionLink[] }) {
 }
 
 export function AssistantSidebar() {
-  const { isOpen, setIsOpen, pendingPrompt, clearPendingPrompt } =
-    useAssistantSidebar();
+  const { isOpen, setIsOpen } = useAssistantSidebar();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
   const [chatList, setChatList] = useState<AssistantChatSummary[]>([]);
+  const [llmStatus, setLlmStatus] = useState<{
+    provider: 'openai' | 'gemini' | 'local';
+    model: string;
+    externalConfigured: boolean;
+  }>({
+    provider: 'local',
+    model: 'local-rag+semantic',
+    externalConfigured: false,
+  });
   const [currentChatId, setCurrentChatId] = useState<string | null>(null);
   const [messages, setMessages] = useState<AssistantMessageDto[]>([]);
   const [input, setInput] = useState('');
@@ -577,6 +585,16 @@ export function AssistantSidebar() {
       const data = await res.json();
       const list = Array.isArray(data.chats) ? data.chats : [];
       setChatList(list);
+      if (data.llm && typeof data.llm === 'object') {
+        setLlmStatus({
+          provider:
+            data.llm.provider === 'openai' || data.llm.provider === 'gemini'
+              ? data.llm.provider
+              : 'local',
+          model: String(data.llm.model || 'local-rag+semantic'),
+          externalConfigured: Boolean(data.llm.externalConfigured),
+        });
+      }
       return list;
     } catch {
       return [];
@@ -1091,25 +1109,6 @@ export function AssistantSidebar() {
     [currentChatId, loadChatList, pageContext, persistCurrentChatId]
   );
 
-  // React to cross-page openWithPrompt(...) requests
-  useEffect(() => {
-    if (!pendingPrompt) return;
-    const prompt = pendingPrompt;
-    clearPendingPrompt();
-
-    if (prompt.autoSend) {
-      void sendPrompt(prompt.text, { forceNewChat: prompt.newChat });
-    } else {
-      if (prompt.newChat) {
-        setCurrentChatId(null);
-        persistCurrentChatId(null);
-        setMessages([]);
-      }
-      setInput(prompt.text);
-      setTimeout(() => textareaRef.current?.focus(), 180);
-    }
-  }, [clearPendingPrompt, pendingPrompt, persistCurrentChatId, sendPrompt]);
-
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     void sendPrompt(input);
@@ -1565,7 +1564,7 @@ export function AssistantSidebar() {
         )}
       </div>
 
-      {/* Live Page-Context Strip */}
+      {/* Live Page-Context & LLM Runtime Strip */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-gray-100 bg-gray-50 px-4 py-1.5 text-[11px]">
         <span className="inline-flex min-w-0 items-center gap-1.5 text-gray-600">
           <Compass className="h-3.5 w-3.5 shrink-0 text-blue-600" />
@@ -1576,8 +1575,22 @@ export function AssistantSidebar() {
             </strong>
           </span>
         </span>
-        <span className="shrink-0 font-mono text-[10px] text-gray-400">
-          pgvector · nlq_reader
+        <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-gray-500">
+          {llmStatus.externalConfigured ? (
+            <span
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200"
+              title={`Active LLM: ${llmStatus.provider} (${llmStatus.model})`}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              {llmStatus.provider === 'openai' ? 'OpenAI' : 'Gemini'} · {llmStatus.model}
+            </span>
+          ) : (
+            <span className="rounded-full bg-gray-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-gray-600 ring-1 ring-gray-200">
+              Local RAG
+            </span>
+          )}
+          <span className="text-gray-300">·</span>
+          <span>nlq_reader</span>
         </span>
       </div>
 

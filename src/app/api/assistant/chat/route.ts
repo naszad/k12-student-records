@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { adminPool } from '@/db';
+import { generateChatTitleWithExternalLlm } from '@/lib/nlq/llm-translator';
 import { AssistantHistoryTurn, runAssistantTurn } from '@/lib/rag/orchestrator';
 import {
   AssistantMessageDto,
@@ -38,6 +39,11 @@ function buildAutoTitle(message: string): string {
   const lastSpace = sliced.lastIndexOf(' ');
   const cut = lastSpace > 32 ? sliced.slice(0, lastSpace) : sliced;
   return `${cut}…`;
+}
+
+async function resolveSmartTitle(message: string): Promise<string> {
+  const llmTitle = await generateChatTitleWithExternalLlm(message);
+  return llmTitle || buildAutoTitle(message);
 }
 
 function chunkTextForStreaming(text: string, chunkSize = 56): string[] {
@@ -90,7 +96,7 @@ async function ensureChatAndPersistUserTurn(params: {
 
   if (!chatId) {
     chatId = `CHAT-${crypto.randomUUID().slice(0, 12)}`;
-    chatTitle = buildAutoTitle(message);
+    chatTitle = await resolveSmartTitle(message);
     await adminPool.query(
       `
       INSERT INTO assistant_chats (chat_id, title, user_id, page_context)
@@ -99,7 +105,7 @@ async function ensureChatAndPersistUserTurn(params: {
       [chatId, chatTitle, DEFAULT_USER_ID, JSON.stringify(pageContext)],
     );
   } else if (chatTitle === 'New conversation') {
-    chatTitle = buildAutoTitle(message);
+    chatTitle = await resolveSmartTitle(message);
     await adminPool.query(
       `
       UPDATE assistant_chats

@@ -437,12 +437,22 @@ async function handleStudentRoute(params: {
   studentIdentifier: string;
   message: string;
   pageContext?: AssistantPageContext;
+  history?: AssistantHistoryTurn[];
   chunks: RetrievedKnowledgeChunk[];
   ragSources: RagSourceItem[];
   callbacks?: OrchestratorCallbacks;
   startMs: number;
 }): Promise<OrchestratorResult> {
-  const { studentIdentifier, message, pageContext, chunks, ragSources, callbacks, startMs } = params;
+  const {
+    studentIdentifier,
+    message,
+    pageContext,
+    history,
+    chunks,
+    ragSources,
+    callbacks,
+    startMs,
+  } = params;
   callbacks?.onStatus?.('Querying student record & pgvector peers (nlq_reader)...');
 
   const sqlStart = Date.now();
@@ -780,6 +790,7 @@ ORDER BY gt.is_declining DESC, gt.latest_score ASC NULLS FIRST, gt.course_code A
         const llm = await synthesizeNarrativeWithExternalLlm(
           'You are an Oakridge USD K-12 counselor analytics assistant. Answer concisely in markdown grounded STRICTLY in the provided SQL student profile and retrieved knowledge chunks. Cite [SQL] and [S1]/[S2]. Link students as [Full Name](/students/<studentNumber>). Never invent numbers.',
           `Question: ${message}\n\nGrounded Student Dossier:\n${deterministicContent}\n\nRetrieved Knowledge:\n${buildRagPromptContext(chunks)}`,
+          history?.map((h) => ({ role: h.role, content: h.content })),
         );
         if (llm?.text) {
           finalContent = llm.text;
@@ -975,12 +986,13 @@ function buildStudentMarkdown(args: {
 async function handlePolicyRoute(params: {
   message: string;
   pageContext?: AssistantPageContext;
+  history?: AssistantHistoryTurn[];
   chunks: RetrievedKnowledgeChunk[];
   ragSources: RagSourceItem[];
   callbacks?: OrchestratorCallbacks;
   startMs: number;
 }): Promise<OrchestratorResult> {
-  const { message, pageContext, chunks, ragSources, callbacks, startMs } = params;
+  const { message, pageContext, history, chunks, ragSources, callbacks, startMs } = params;
   callbacks?.onStatus?.('Synthesizing grounded answer from knowledge base...');
 
   const actionLinks: AssistantActionLink[] = [];
@@ -1018,6 +1030,7 @@ async function handlePolicyRoute(params: {
       const llm = await synthesizeNarrativeWithExternalLlm(
         'You are the Oakridge Unified School District K-12 analytics & policy assistant. Answer the counselor clearly and concisely in markdown using ONLY the retrieved knowledge sources below. Cite sources inline using [S1], [S2], etc. Never fabricate policies or metrics.',
         `Question: ${message}\n\nRetrieved Knowledge Sources:\n${buildRagPromptContext(chunks)}`,
+        history?.map((h) => ({ role: h.role, content: h.content })),
       );
       if (llm?.text) {
         finalContent = llm.text;
@@ -1253,12 +1266,13 @@ async function executeGuardedSql(params: {
 async function handleAnalyticalRoute(params: {
   message: string;
   pageContext?: AssistantPageContext;
+  history?: AssistantHistoryTurn[];
   chunks: RetrievedKnowledgeChunk[];
   ragSources: RagSourceItem[];
   callbacks?: OrchestratorCallbacks;
   startMs: number;
 }): Promise<OrchestratorResult> {
-  const { message, pageContext, chunks, ragSources, callbacks, startMs } = params;
+  const { message, pageContext, history, chunks, ragSources, callbacks, startMs } = params;
   const { effectiveQuestion, forcedCourseCode } = enrichQuestionForAnalytics(message, pageContext);
 
   callbacks?.onStatus?.('Running read-only SQL (nlq_reader)...');
@@ -1367,6 +1381,7 @@ ORDER BY avg_pass_rate_pct ASC, course_code ASC`;
     return handleConversationalFallback({
       message,
       pageContext,
+      history,
       chunks,
       ragSources,
       callbacks,
@@ -1459,6 +1474,7 @@ ORDER BY avg_pass_rate_pct ASC, course_code ASC`;
       const llm = await synthesizeNarrativeWithExternalLlm(
         'You are an Oakridge USD K-12 counselor analytics assistant. Write a concise, accurate markdown summary grounded strictly in the SQL results and retrieved knowledge below. Cite [SQL] and [S1]/[S2]. Format student names as clickable markdown links [Student Name](/students/<student_number>). Never invent rows or metrics.',
         `Counselor Question: ${message}\n\nInterpreted Query: ${nlqRes.interpretedQuestion}\nTotal Rows Returned: ${nlqRes.rowCount}\nTop Rows JSON:\n${JSON.stringify(nlqRes.rows.slice(0, 15))}\n\nApplied Definitions:\n${nlqRes.appliedDefinitions.join('\n')}\n\nRetrieved Knowledge:\n${ragContextText}`,
+        history?.map((h) => ({ role: h.role, content: h.content })),
       );
       if (llm?.text) {
         finalContent = llm.text;
@@ -1705,15 +1721,16 @@ function buildAnalyticalMarkdown(
   return lines.join('\n');
 }
 
-function handleConversationalFallback(params: {
+async function handleConversationalFallback(params: {
   message: string;
   pageContext?: AssistantPageContext;
+  history?: AssistantHistoryTurn[];
   chunks: RetrievedKnowledgeChunk[];
   ragSources: RagSourceItem[];
   callbacks?: OrchestratorCallbacks;
   startMs: number;
-}): OrchestratorResult {
-  const { pageContext, chunks, ragSources, callbacks, startMs } = params;
+}): Promise<OrchestratorResult> {
+  const { message, pageContext, history, chunks, ragSources, callbacks, startMs } = params;
   const actionLinks: AssistantActionLink[] = [
     { label: 'Early-Warning Analytics', href: '/early-warning', description: 'View Scenario 1 & ML at-risk students' },
     { label: 'Section Grade Equity', href: '/sections?courseCode=HS-ALG2', description: 'Compare Algebra II OLS residuals' },
@@ -1740,8 +1757,28 @@ function handleConversationalFallback(params: {
   lines.push('- *"Explain why STU-EDGE-001 is flagged and find their most similar peers"*');
   lines.push('- *"How does Oakridge define passing everything and a declining course?"*');
 
+  let finalContent = lines.join('\n');
+  let synthesisMode = 'hybrid-rag-only';
+
+  if (getConfiguredLlmProvider()) {
+    try {
+      callbacks?.onStatus?.('Synthesizing answer...');
+      const llm = await synthesizeNarrativeWithExternalLlm(
+        'You are the Oakridge Unified School District K-12 counselor analytics assistant. Answer clearly and concisely using the retrieved district knowledge and recent chat context. Cite retrieved sources inline as [S1], [S2], etc., and explain what data queries you can run if needed. Never invent student numbers or statistics.',
+        `Counselor Message: ${message}\n\nActive Page Context: ${JSON.stringify(pageContext ?? { pathname: '/' })}\n\nRetrieved Knowledge:\n${buildRagPromptContext(chunks)}`,
+        history?.map((h) => ({ role: h.role, content: h.content })),
+      );
+      if (llm?.text) {
+        finalContent = llm.text;
+        synthesisMode = `rag-${llm.provider}`;
+      }
+    } catch (err) {
+      console.warn('[rag/orchestrator] Conversational LLM fallback:', err);
+    }
+  }
+
   return {
-    content: lines.join('\n'),
+    content: finalContent,
     parts: {
       ragSources,
       sqlExecution: null,
@@ -1752,7 +1789,7 @@ function handleConversationalFallback(params: {
       route: 'rag-guidance',
       executionMs: Date.now() - startMs,
       dbRole: 'nlq_reader',
-      translatorMode: 'hybrid-rag-only',
+      translatorMode: synthesisMode,
     },
   };
 }
@@ -1824,6 +1861,7 @@ export async function runAssistantTurn(params: {
       studentIdentifier: targetStudentNumber,
       message,
       pageContext,
+      history,
       chunks,
       ragSources,
       callbacks,
@@ -1836,6 +1874,7 @@ export async function runAssistantTurn(params: {
     return handlePolicyRoute({
       message,
       pageContext,
+      history,
       chunks,
       ragSources,
       callbacks,
@@ -1847,6 +1886,7 @@ export async function runAssistantTurn(params: {
   return handleAnalyticalRoute({
     message,
     pageContext,
+    history,
     chunks,
     ragSources,
     callbacks,

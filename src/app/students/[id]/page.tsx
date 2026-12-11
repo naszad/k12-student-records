@@ -8,7 +8,6 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
-  StudentAskAIButton,
   StudentGradeTrendChart,
   type MarkingPeriodPoint,
 } from '@/components/StudentChartsClient';
@@ -158,13 +157,6 @@ export default async function StudentDetailPage({
                 )}
               </div>
             </div>
-          </div>
-
-          <div className="shrink-0">
-            <StudentAskAIButton
-              studentName={student.studentName}
-              studentNumber={student.studentNumber}
-            />
           </div>
         </div>
       </section>

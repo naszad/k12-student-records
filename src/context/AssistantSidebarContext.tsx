@@ -6,7 +6,6 @@ import React, {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 
@@ -16,26 +15,12 @@ export interface AssistantSidebarContextValue {
   isOpen: boolean;
   setIsOpen: (open: boolean) => void;
   toggleOpen: () => void;
-  openWithPrompt: (
-    prompt: string,
-    options?: { autoSend?: boolean; newChat?: boolean }
-  ) => void;
-  pendingPrompt: {
-    id: number;
-    text: string;
-    autoSend: boolean;
-    newChat: boolean;
-  } | null;
-  clearPendingPrompt: () => void;
 }
 
 const defaultContextValue: AssistantSidebarContextValue = {
   isOpen: false,
   setIsOpen: () => {},
   toggleOpen: () => {},
-  openWithPrompt: () => {},
-  pendingPrompt: null,
-  clearPendingPrompt: () => {},
 };
 
 const AssistantSidebarContext =
@@ -48,13 +33,6 @@ export function AssistantSidebarProvider({
 }) {
   // Default false during SSR to prevent hydration mismatch, then hydrate on client
   const [isOpen, setIsOpenState] = useState(false);
-  const [pendingPrompt, setPendingPrompt] = useState<{
-    id: number;
-    text: string;
-    autoSend: boolean;
-    newChat: boolean;
-  } | null>(null);
-  const promptCounterRef = useRef(0);
 
   const persistOpen = useCallback((next: boolean) => {
     try {
@@ -83,24 +61,6 @@ export function AssistantSidebarProvider({
       return next;
     });
   }, [persistOpen]);
-
-  const openWithPrompt = useCallback(
-    (prompt: string, options?: { autoSend?: boolean; newChat?: boolean }) => {
-      setIsOpen(true);
-      promptCounterRef.current += 1;
-      setPendingPrompt({
-        id: promptCounterRef.current,
-        text: prompt,
-        autoSend: options?.autoSend ?? false,
-        newChat: options?.newChat ?? false,
-      });
-    },
-    [setIsOpen]
-  );
-
-  const clearPendingPrompt = useCallback(() => {
-    setPendingPrompt(null);
-  }, []);
 
   // Hydrate persisted open state (defaulting to open on wide viewports >= 1280px)
   useEffect(() => {
@@ -154,18 +114,8 @@ export function AssistantSidebarProvider({
       isOpen,
       setIsOpen,
       toggleOpen,
-      openWithPrompt,
-      pendingPrompt,
-      clearPendingPrompt,
     }),
-    [
-      isOpen,
-      setIsOpen,
-      toggleOpen,
-      openWithPrompt,
-      pendingPrompt,
-      clearPendingPrompt,
-    ]
+    [isOpen, setIsOpen, toggleOpen]
   );
 
   return (

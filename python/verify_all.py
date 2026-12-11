@@ -567,6 +567,20 @@ def main() -> int:
                     except Exception as exc:
                         check(False, f"GET {path} failed: {exc}", failures, passes)
 
+                health_json = http_get_json(args.base_url + "/api/health")
+                llm_info = health_json.get("llm") or {}
+                check(
+                    isinstance(llm_info, dict)
+                    and llm_info.get("provider") in ("openai", "gemini", "local")
+                    and isinstance(llm_info.get("model"), str)
+                    and len(llm_info.get("model", "")) > 0
+                    and isinstance(llm_info.get("externalConfigured"), bool)
+                    and "sk-" not in json.dumps(health_json),
+                    f"/api/health exposes sanitized llm status ({llm_info.get('provider')}:{llm_info.get('model')})",
+                    failures,
+                    passes,
+                )
+
                 # Scenario 1 API parity
                 ew_api = http_get_json(args.base_url + "/api/early-warning?mode=scenario1")
                 api_s1_nums = {r["studentNumber"] for r in ew_api["rows"]}
