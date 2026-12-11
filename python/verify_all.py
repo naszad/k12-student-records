@@ -17,9 +17,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -42,9 +45,9 @@ def load_env_file() -> None:
         os.environ.setdefault(k.strip(), v.strip())
 
 
-def http_get_text(url: str) -> tuple[int, str]:
+def http_get_text(url: str, timeout: int = 15) -> tuple[int, str]:
     req = urllib.request.Request(url, method="GET")
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.status, resp.read().decode("utf-8", errors="replace")
 
 
@@ -74,11 +77,100 @@ def check(cond: bool, msg: str, failures: list[str], passes: list[str]) -> None:
         print(f"  [FAIL] {msg}", file=sys.stderr)
 
 
+def stop_server_process(proc: subprocess.Popen | None) -> None:
+    if proc is None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=5)
+    except Exception:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except Exception:
+            pass
+
+
+def ensure_server_ready(
+    base_url: str, auto_start: bool
+) -> tuple[bool, subprocess.Popen | None, str | None]:
+    health_url = f"{base_url.rstrip('/')}/api/health"
+    try:
+        status, body = http_get_text(health_url, timeout=2)
+        if status == 200 and '"ok":true' in body:
+            return True, None, None
+    except Exception:
+        pass
+
+    parsed = urllib.parse.urlparse(base_url)
+    host = parsed.hostname or ""
+    if not auto_start:
+        return (
+            False,
+            None,
+            f"No Next.js server reachable at {base_url}; start one with 'npm run dev' or omit --no-auto-start.",
+        )
+    if host not in ("127.0.0.1", "localhost"):
+        return (
+            False,
+            None,
+            f"No Next.js server reachable at non-local {base_url} and auto-start only supports localhost/127.0.0.1.",
+        )
+
+    port = parsed.port or 3000
+    build_id = ROOT_DIR / ".next" / "BUILD_ID"
+    next_bin = ROOT_DIR / "node_modules" / ".bin" / "next"
+    if not next_bin.exists():
+        return (
+            False,
+            None,
+            "Missing node_modules/.bin/next. Run `npm install` or `make setup` first.",
+        )
+
+    if not build_id.exists():
+        print("  Building Next.js production bundle before starting temporary verification server...")
+        subprocess.run(["npm", "run", "build"], cwd=ROOT_DIR, check=True)
+
+    print(f"  No server running on {base_url}; starting temporary Next.js server on port {port}...")
+    proc = subprocess.Popen(
+        [str(next_bin), "start", "-H", host, "-p", str(port)],
+        cwd=ROOT_DIR,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    deadline = time.time() + 25.0
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            return (
+                False,
+                None,
+                f"Temporary Next.js server exited prematurely with code {proc.returncode}.",
+            )
+        try:
+            status, body = http_get_text(health_url, timeout=2)
+            if status == 200 and '"ok":true' in body:
+                return True, proc, None
+        except Exception:
+            time.sleep(0.5)
+
+    stop_server_process(proc)
+    return (
+        False,
+        None,
+        f"Timed out waiting for temporary Next.js server at {health_url}.",
+    )
+
+
 def main() -> int:
     load_env_file()
     parser = argparse.ArgumentParser(description="Verify K-12 Student Records system end-to-end")
     parser.add_argument("--base-url", default="http://127.0.0.1:3000", help="Running Next.js URL")
     parser.add_argument("--skip-http", action="store_true", help="Skip live HTTP API/UI checks")
+    parser.add_argument(
+        "--no-auto-start",
+        action="store_true",
+        help="Fail instead of auto-starting a temporary Next.js server when --base-url is down",
+    )
     args = parser.parse_args()
 
     admin_url = os.environ.get("DATABASE_URL", DEFAULT_ADMIN_URL)
@@ -321,91 +413,100 @@ def main() -> int:
     # 4. Live HTTP & Acceptance Parity Checks
     if not args.skip_http:
         print(f"\n4. Verifying Live HTTP APIs, Scenarios 1-3 Parity, NLQ & Pages ({args.base_url})...")
-        for path, snippet in [
-            ("/", "Oakridge Unified School District"),
-            ("/early-warning", "Early-Warning Analytics"),
-            ("/sections?courseCode=HS-ALG2", "Section Grade Equity"),
-            ("/ask", "Counselor Plain-English Query Workbench"),
-            ("/rosters", "Teacher Portal"),
-            ("/students/STU-EDGE-001", "Maya Alvarez"),
-            ("/api/health", '"ok":true'),
-        ]:
-            try:
-                status, body = http_get_text(args.base_url + path)
-                check(status == 200 and snippet in body, f"GET {path} -> HTTP 200 & expected content", failures, passes)
-            except Exception as exc:
-                check(False, f"GET {path} failed: {exc}", failures, passes)
-
-        # Scenario 1 API parity
-        ew_api = http_get_json(args.base_url + "/api/early-warning?mode=scenario1")
-        api_s1_nums = {r["studentNumber"] for r in ew_api["rows"]}
-        check(api_s1_nums == s1_nums, f"Scenario 1 API == SQL ({len(api_s1_nums)} students)", failures, passes)
-
-        # Scenario 2 API parity
-        sec_api = http_get_json(args.base_url + "/api/sections?courseCode=HS-ALG2")
-        api_alg2_res = {r["sectionCode"]: float(r["adjustedResidual"]) for r in sec_api["sections"]}
-        check(api_alg2_res == alg2_res_by_sec, "Scenario 2 API HS-ALG2 residuals == SQL Query 02", failures, passes)
-
-        # Scenario 3 NLQ vs independent reference Query 03 exact parity
-        s3_nlq = http_post_json(
-            args.base_url + "/api/nlq",
-            {"question": "Which 10th graders missed more than five days in September but are passing everything?"},
+        reachable, server_proc, err_reason = ensure_server_ready(
+            args.base_url, auto_start=not args.no_auto_start
         )
-        nlq_s3_nums = [r["student_number"] for r in s3_nlq["rows"]]
-        ref_s3_nums = [r[0] for r in s3_rows]
-        check(
-            s3_nlq["status"] == "success"
-            and s3_nlq["dbRole"] == "nlq_reader"
-            and nlq_s3_nums == ref_s3_nums,
-            f"Scenario 3 NLQ == Independent Reference SQL Query 03 ({len(ref_s3_nums)} rows, exact order & set match)",
-            failures,
-            passes,
-        )
+        try:
+            if not reachable:
+                check(False, err_reason or f"Server unreachable at {args.base_url}", failures, passes)
+            else:
+                for path, snippet in [
+                    ("/", "Oakridge Unified School District"),
+                    ("/early-warning", "Early-Warning Analytics"),
+                    ("/sections?courseCode=HS-ALG2", "Section Grade Equity"),
+                    ("/ask", "Counselor Plain-English Query Workbench"),
+                    ("/rosters", "Teacher Portal"),
+                    ("/students/STU-EDGE-001", "Maya Alvarez"),
+                    ("/api/health", '"ok":true'),
+                ]:
+                    try:
+                        status, body = http_get_text(args.base_url + path)
+                        check(status == 200 and snippet in body, f"GET {path} -> HTTP 200 & expected content", failures, passes)
+                    except Exception as exc:
+                        check(False, f"GET {path} failed: {exc}", failures, passes)
 
-        # Additional NLQ variations
-        nlq_tests = [
-            (
-                "Which students have attendance below 85% over the last 30 days and declining grades in at least two courses?",
-                lambda res: res["status"] == "success" and {r["student_number"] for r in res["rows"]} == s1_nums,
-            ),
-            (
-                "Compare grade distributions across sections of Algebra II",
-                lambda res: res["status"] == "success" and len(res["rows"]) == 7,
-            ),
-            (
-                "Which 9th graders are failing at least 1 course?",
-                lambda res: res["status"] == "success" and res["rowCount"] > 0,
-            ),
-            (
-                "Which students have incomplete grades?",
-                lambda res: res["status"] == "success"
-                and {"STU-EDGE-006", "STU-EDGE-007"}.issubset({r["student_number"] for r in res["rows"]}),
-            ),
-            (
-                "Which 10th graders missed more than 3 unexcused days in September?",
-                lambda res: res["status"] == "success" and res["rowCount"] > 0,
-            ),
-            (
-                "Show counselor caseloads across both schools",
-                lambda res: res["status"] == "success" and res["rowCount"] == 6,
-            ),
-            (
-                "Show flagged at-risk students in Oakridge High School",
-                lambda res: res["status"] == "success" and res["rowCount"] > 0,
-            ),
-        ]
-        for q_text, pred in nlq_tests:
-            res = http_post_json(args.base_url + "/api/nlq", {"question": q_text})
-            check(pred(res), f"NLQ prompt ok ({res['rowCount']} rows): {q_text}", failures, passes)
+                # Scenario 1 API parity
+                ew_api = http_get_json(args.base_url + "/api/early-warning?mode=scenario1")
+                api_s1_nums = {r["studentNumber"] for r in ew_api["rows"]}
+                check(api_s1_nums == s1_nums, f"Scenario 1 API == SQL ({len(api_s1_nums)} students)", failures, passes)
 
-        # Unsafe NLQ rejection tests
-        for bad_q in [
-            "DROP TABLE users;",
-            "Delete all students from the database",
-            "SELECT * FROM users; UPDATE grade_snapshots SET numeric_score = 100;",
-        ]:
-            res = http_post_json(args.base_url + "/api/nlq", {"question": bad_q})
-            check(res["status"] == "rejected", f"Unsafe NLQ rejected: {bad_q}", failures, passes)
+                # Scenario 2 API parity
+                sec_api = http_get_json(args.base_url + "/api/sections?courseCode=HS-ALG2")
+                api_alg2_res = {r["sectionCode"]: float(r["adjustedResidual"]) for r in sec_api["sections"]}
+                check(api_alg2_res == alg2_res_by_sec, "Scenario 2 API HS-ALG2 residuals == SQL Query 02", failures, passes)
+
+                # Scenario 3 NLQ vs independent reference Query 03 exact parity
+                s3_nlq = http_post_json(
+                    args.base_url + "/api/nlq",
+                    {"question": "Which 10th graders missed more than five days in September but are passing everything?"},
+                )
+                nlq_s3_nums = [r["student_number"] for r in s3_nlq["rows"]]
+                ref_s3_nums = [r[0] for r in s3_rows]
+                check(
+                    s3_nlq["status"] == "success"
+                    and s3_nlq["dbRole"] == "nlq_reader"
+                    and nlq_s3_nums == ref_s3_nums,
+                    f"Scenario 3 NLQ == Independent Reference SQL Query 03 ({len(ref_s3_nums)} rows, exact order & set match)",
+                    failures,
+                    passes,
+                )
+
+                # Additional NLQ variations
+                nlq_tests = [
+                    (
+                        "Which students have attendance below 85% over the last 30 days and declining grades in at least two courses?",
+                        lambda res: res["status"] == "success" and {r["student_number"] for r in res["rows"]} == s1_nums,
+                    ),
+                    (
+                        "Compare grade distributions across sections of Algebra II",
+                        lambda res: res["status"] == "success" and len(res["rows"]) == 7,
+                    ),
+                    (
+                        "Which 9th graders are failing at least 1 course?",
+                        lambda res: res["status"] == "success" and res["rowCount"] > 0,
+                    ),
+                    (
+                        "Which students have incomplete grades?",
+                        lambda res: res["status"] == "success"
+                        and {"STU-EDGE-006", "STU-EDGE-007"}.issubset({r["student_number"] for r in res["rows"]}),
+                    ),
+                    (
+                        "Which 10th graders missed more than 3 unexcused days in September?",
+                        lambda res: res["status"] == "success" and res["rowCount"] > 0,
+                    ),
+                    (
+                        "Show counselor caseloads across both schools",
+                        lambda res: res["status"] == "success" and res["rowCount"] == 6,
+                    ),
+                    (
+                        "Show flagged at-risk students in Oakridge High School",
+                        lambda res: res["status"] == "success" and res["rowCount"] > 0,
+                    ),
+                ]
+                for q_text, pred in nlq_tests:
+                    res = http_post_json(args.base_url + "/api/nlq", {"question": q_text})
+                    check(pred(res), f"NLQ prompt ok ({res['rowCount']} rows): {q_text}", failures, passes)
+
+                # Unsafe NLQ rejection tests
+                for bad_q in [
+                    "DROP TABLE users;",
+                    "Delete all students from the database",
+                    "SELECT * FROM users; UPDATE grade_snapshots SET numeric_score = 100;",
+                ]:
+                    res = http_post_json(args.base_url + "/api/nlq", {"question": bad_q})
+                    check(res["status"] == "rejected", f"Unsafe NLQ rejected: {bad_q}", failures, passes)
+        finally:
+            stop_server_process(server_proc)
 
     # 5. Risk scoring repeatability check
     print("\n5. Verifying Risk Scoring Repeatability...")

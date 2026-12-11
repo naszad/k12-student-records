@@ -2,7 +2,7 @@ SHELL := /bin/bash
 PYTHON := .venv/bin/python
 PIP := .venv/bin/pip
 
-.PHONY: setup env db-up db-wait db-migrate seed risk eval reset verify capture-sql build dev clean
+.PHONY: setup env db-up db-wait db-migrate seed risk eval reset verify verify-db capture-sql build dev clean
 
 env:
 	@if [ ! -f .env ]; then cp .env.example .env && echo "Created .env from .env.example"; fi
@@ -54,6 +54,9 @@ reset: env
 
 verify: env
 	$(PYTHON) python/verify_all.py
+
+verify-db: env
+	$(PYTHON) python/verify_all.py --skip-http
 
 capture-sql: env
 	$(PYTHON) python/capture_sql_evidence.py

@@ -12,8 +12,7 @@ Run from the repository root (`/path/to/k12-student-records`):
 make reset
 
 # Verify all 7 edge-case sentinels, Scenario 1-3 parity, and nlq_reader security
-npm run build
-npm run start -- -p 3000 &
+# (builds if needed and starts/stops a temporary local Next.js server when port 3000 is idle)
 make verify
 ```
 

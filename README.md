@@ -36,10 +36,11 @@ npm run dev
 # Full clean wipe + re-seed + re-score
 make reset
 
-# Build production bundle, start server, and run end-to-end verification (51 checks)
-npm run build
-npm run start -- -p 3000 &
+# Run end-to-end verification (51 checks; automatically launches & cleans up a local Next.js server if port 3000 is idle)
 make verify
+
+# Optional: run database & nlq_reader security checks only (without starting Next.js)
+make verify-db
 
 # Re-generate docs/sql-queries-and-results.md from live DB execution
 make capture-sql
