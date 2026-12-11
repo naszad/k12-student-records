@@ -47,6 +47,7 @@ export interface AssistantSimilarStudent {
 export interface AssistantMessageParts {
   ragSources?: RagSourceItem[];
   sqlExecution?: AssistantSqlExecution | null;
+  sqlExecutions?: AssistantSqlExecution[];
   actionLinks?: AssistantActionLink[];
   similarStudents?: AssistantSimilarStudent[];
   pageContext?: AssistantPageContext;

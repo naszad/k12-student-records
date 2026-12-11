@@ -137,6 +137,328 @@ ORDER BY att.school_name ASC, att.grade_level ASC`;
     };
   }
 
+  if (intent.type === 'risk_model_summary') {
+    const sql = `WITH latest_run AS (
+  SELECT run_id, as_of_date, model_version, algorithm, cv_roc_auc, cv_pr_auc, created_at
+  FROM risk_model_runs
+  ORDER BY created_at DESC
+  LIMIT 1
+),
+factor_stats AS (
+  SELECT
+    srf.factor_code,
+    COUNT(*)::int AS students_affected,
+    ROUND(AVG(srf.contribution_score), 4) AS mean_log_odds_contribution,
+    ROUND(AVG(ABS(srf.contribution_score)), 4) AS mean_abs_contribution,
+    ROUND(MIN(srf.observed_value), 3) AS min_observed,
+    ROUND(MAX(srf.observed_value), 3) AS max_observed
+  FROM student_risk_factors srf
+  JOIN student_risk_assessments sra ON sra.assessment_id = srf.assessment_id
+  JOIN latest_run lr ON lr.run_id = sra.run_id
+  GROUP BY srf.factor_code
+)
+SELECT
+  lr.run_id,
+  lr.model_version,
+  lr.algorithm,
+  lr.as_of_date::text AS as_of_date,
+  lr.cv_roc_auc,
+  lr.cv_pr_auc,
+  fs.factor_code,
+  fs.students_affected,
+  fs.mean_log_odds_contribution,
+  fs.mean_abs_contribution,
+  fs.min_observed,
+  fs.max_observed
+FROM latest_run lr
+JOIN factor_stats fs ON TRUE
+ORDER BY fs.mean_abs_contribution DESC, fs.factor_code ASC`;
+
+    return {
+      sql,
+      interpretedQuestion:
+        'Retrieve the latest early-warning risk model cross-validation metrics (ROC-AUC, PR-AUC) and per-factor log-odds contributions.',
+      appliedDefinitions: [
+        'Source tables: risk_model_runs, student_risk_assessments, and student_risk_factors.',
+        'Hidden data-generation latent factor z_i is never included in schema or model features.',
+      ],
+    };
+  }
+
+  if (intent.type === 'dropped_enrollments') {
+    const schoolCond = intent.schoolId ? `\n  AND u.org_id = '${intent.schoolId}'` : '';
+    const sql = `SELECT
+  sp.student_number,
+  (u.given_name || ' ' || u.family_name) AS student_name,
+  sp.grade_level,
+  o.name AS school_name,
+  c.course_code,
+  c.title AS course_title,
+  s.section_code,
+  e.begin_date::text AS begin_date,
+  e.end_date::text AS end_date
+FROM enrollments e
+JOIN sections s ON s.section_id = e.section_id
+JOIN courses c ON c.course_id = s.course_id
+JOIN users u ON u.user_id = e.user_id
+JOIN student_profiles sp ON sp.student_id = u.user_id
+JOIN orgs o ON o.org_id = u.org_id
+WHERE e.role = 'student'
+  AND e.status = 'dropped'${schoolCond}
+ORDER BY e.end_date DESC NULLS LAST, sp.student_number ASC`;
+
+    return {
+      sql,
+      interpretedQuestion:
+        'List dropped student section enrollments (transfers/schedule changes) with start and end dates.',
+      appliedDefinitions: [
+        "Filter: enrollments.role = 'student' AND enrollments.status = 'dropped'.",
+      ],
+    };
+  }
+
+  if (intent.type === 'calendar_days') {
+    if (intent.calendarMode === 'monthly_counts') {
+      const sql = `SELECT
+  TO_CHAR(sc.calendar_date, 'YYYY-MM') AS month,
+  TRIM(TO_CHAR(sc.calendar_date, 'Month YYYY')) AS month_label,
+  COUNT(*) FILTER (WHERE sc.is_instructional)::int AS instructional_days,
+  COUNT(*) FILTER (WHERE NOT sc.is_instructional)::int AS non_instructional_days,
+  COUNT(*)::int AS total_calendar_days
+FROM school_calendar sc
+GROUP BY TO_CHAR(sc.calendar_date, 'YYYY-MM'), TRIM(TO_CHAR(sc.calendar_date, 'Month YYYY'))
+ORDER BY month ASC`;
+      return {
+        sql,
+        interpretedQuestion:
+          'Summarize instructional and non-instructional calendar day counts by month in school_calendar.',
+        appliedDefinitions: ['Source: school_calendar for Fall 2025 instructional term.'],
+      };
+    }
+
+    const sql = `SELECT
+  sc.calendar_date::text AS calendar_date,
+  TRIM(TO_CHAR(sc.calendar_date, 'Day')) AS weekday,
+  sc.day_label,
+  sc.term_id
+FROM school_calendar sc
+WHERE sc.is_instructional = FALSE
+  AND EXTRACT(DOW FROM sc.calendar_date) NOT IN (0, 6)
+ORDER BY sc.calendar_date ASC`;
+    return {
+      sql,
+      interpretedQuestion:
+        'List weekday holidays, teacher workdays, and breaks marked non-instructional in school_calendar.',
+      appliedDefinitions: [
+        'Excludes Saturdays and Sundays so district holidays and breaks are highlighted clearly.',
+      ],
+    };
+  }
+
+  if (intent.type === 'teacher_sections') {
+    const conditions = ["u.role = 'teacher'"];
+    if (intent.schoolId) conditions.push(`u.org_id = '${intent.schoolId}'`);
+    if (intent.departmentFilter) {
+      const safeDept = intent.departmentFilter.replace(/[^a-zA-Z0-9 ]/g, '');
+      conditions.push(`sp.department ILIKE '%${safeDept}%'`);
+    }
+    const dir = intent.sortDirection === 'asc' ? 'ASC' : 'DESC';
+    const sql = `SELECT
+  (u.given_name || ' ' || u.family_name) AS teacher_name,
+  sp.department,
+  o.name AS school_name,
+  COUNT(DISTINCT e.section_id)::int AS sections_taught,
+  COALESCE(COUNT(DISTINCT CASE WHEN stu_e.status = 'active' THEN stu_e.user_id END), 0)::int AS active_students,
+  STRING_AGG(DISTINCT c.course_code, ', ' ORDER BY c.course_code) AS courses_taught
+FROM users u
+JOIN staff_profiles sp ON sp.staff_id = u.user_id
+JOIN orgs o ON o.org_id = u.org_id
+LEFT JOIN enrollments e ON e.user_id = u.user_id AND e.role = 'teacher' AND e.status = 'active'
+LEFT JOIN sections s ON s.section_id = e.section_id
+LEFT JOIN courses c ON c.course_id = s.course_id
+LEFT JOIN enrollments stu_e ON stu_e.section_id = s.section_id AND stu_e.role = 'student'
+WHERE ${conditions.join('\n  AND ')}
+GROUP BY u.user_id, u.given_name, u.family_name, sp.department, o.name
+ORDER BY sections_taught ${dir}, active_students DESC, teacher_name ASC`;
+
+    return {
+      sql,
+      interpretedQuestion:
+        'Summarize teachers, their departments, active sections taught, total active students, and course codes.',
+      appliedDefinitions: [
+        "Joins users (role = 'teacher') -> staff_profiles -> enrollments -> sections -> courses.",
+      ],
+    };
+  }
+
+  if (intent.type === 'tardy_leaders') {
+    const conds: string[] = ['ar.attendance_date <= ref.ref_date'];
+    if (intent.schoolId) conds.push(`att.school_id = '${intent.schoolId}'`);
+    if (intent.gradeLevels?.length) conds.push(`att.grade_level IN (${intent.gradeLevels.join(', ')})`);
+    const dir = intent.sortDirection === 'asc' ? 'ASC' : 'DESC';
+    const sql = `SELECT
+  att.student_number,
+  att.student_name,
+  att.school_name,
+  att.grade_level,
+  COUNT(*) FILTER (WHERE ar.status = 'tardy')::int AS ytd_tardies,
+  COALESCE(SUM(ar.minutes_late) FILTER (WHERE ar.status = 'tardy'), 0)::int AS total_minutes_late,
+  att.tardies_30d,
+  att.attendance_rate_30d
+FROM v_student_attendance_summary att
+JOIN attendance_records ar ON ar.student_id = att.student_id
+CROSS JOIN (SELECT demo_as_of_date() AS ref_date) ref
+WHERE ${conds.join('\n  AND ')}
+GROUP BY
+  att.student_number, att.student_name, att.school_name, att.grade_level,
+  att.tardies_30d, att.attendance_rate_30d
+HAVING COUNT(*) FILTER (WHERE ar.status = 'tardy') > 0
+ORDER BY ytd_tardies ${dir}, total_minutes_late ${dir}, att.student_number ASC`;
+
+    return {
+      sql,
+      interpretedQuestion:
+        'Rank students by YTD tardy count and cumulative minutes late through 2025-11-14.',
+      appliedDefinitions: [
+        "Filter: attendance_records.status = 'tardy' up to demo_as_of_date() = 2025-11-14.",
+      ],
+    };
+  }
+
+  if (intent.type === 'gpa_ranking') {
+    const conds: string[] = ['att.prior_year_gpa IS NOT NULL'];
+    if (intent.schoolId) conds.push(`att.school_id = '${intent.schoolId}'`);
+    if (intent.gradeLevels?.length) conds.push(`att.grade_level IN (${intent.gradeLevels.join(', ')})`);
+    const dir = intent.sortDirection === 'asc' ? 'ASC' : 'DESC';
+    const sql = `SELECT
+  att.student_number,
+  att.student_name,
+  att.school_name,
+  att.grade_level,
+  att.prior_year_gpa,
+  att.incoming_band,
+  att.attendance_rate_30d,
+  ROUND(AVG(gt.latest_score), 2) AS current_mean_score
+FROM v_student_attendance_summary att
+LEFT JOIN v_active_enrollment_grade_trends gt ON gt.student_id = att.student_id
+WHERE ${conds.join('\n  AND ')}
+GROUP BY
+  att.student_number, att.student_name, att.school_name, att.grade_level,
+  att.prior_year_gpa, att.incoming_band, att.attendance_rate_30d
+ORDER BY att.prior_year_gpa ${dir}, current_mean_score DESC NULLS LAST, att.student_number ASC`;
+
+    return {
+      sql,
+      interpretedQuestion:
+        'Rank students with recorded prior_year_gpa alongside their incoming performance band and current mean score.',
+      appliedDefinitions: [
+        'Uses gpa_to_incoming_band(prior_year_gpa) and latest active numeric_score averages.',
+      ],
+    };
+  }
+
+  if (intent.type === 'section_schedule') {
+    const conds: string[] = [];
+    if (intent.periodNumber) conds.push(`s.period_number = ${intent.periodNumber}`);
+    if (intent.schoolId) conds.push(`s.school_id = '${intent.schoolId}'`);
+    const whereBlock = conds.length > 0 ? `\nWHERE ${conds.join('\n  AND ')}` : '';
+    const sql = `SELECT
+  s.section_code,
+  c.course_code,
+  c.title AS course_title,
+  c.subject,
+  o.name AS school_name,
+  s.period_number,
+  s.room,
+  s.max_capacity,
+  COUNT(e.enrollment_id) FILTER (WHERE e.role = 'student' AND e.status = 'active')::int AS enrolled_students,
+  (s.max_capacity - COUNT(e.enrollment_id) FILTER (WHERE e.role = 'student' AND e.status = 'active'))::int AS open_seats,
+  MAX(CASE WHEN e.role = 'teacher' AND e.is_primary AND e.status = 'active' THEN (u.given_name || ' ' || u.family_name) END) AS primary_teacher
+FROM sections s
+JOIN courses c ON c.course_id = s.course_id
+JOIN orgs o ON o.org_id = s.school_id
+LEFT JOIN enrollments e ON e.section_id = s.section_id
+LEFT JOIN users u ON u.user_id = e.user_id${whereBlock}
+GROUP BY s.section_id, s.section_code, c.course_code, c.title, c.subject, o.name, s.period_number, s.room, s.max_capacity
+ORDER BY s.period_number ASC, s.section_code ASC`;
+
+    return {
+      sql,
+      interpretedQuestion:
+        'List active section schedules with period number, room, capacity, current enrollment count, open seats, and primary teacher.',
+      appliedDefinitions: [
+        "Enrolled students count active enrollments with role = 'student'.",
+      ],
+    };
+  }
+
+  if (intent.type === 'course_catalog') {
+    const conds: string[] = [];
+    if (intent.subjectFilter) {
+      const safeSubj = intent.subjectFilter.replace(/[^a-zA-Z ]/g, '');
+      conds.push(`c.subject = '${safeSubj}'`);
+    }
+    if (intent.schoolId) {
+      conds.push(
+        `(c.org_id = '${intent.schoolId}' OR EXISTS (SELECT 1 FROM sections sec WHERE sec.course_id = c.course_id AND sec.school_id = '${intent.schoolId}'))`,
+      );
+    }
+    const whereBlock = conds.length > 0 ? `\nWHERE ${conds.join('\n  AND ')}` : '';
+    const dir = intent.sortDirection === 'desc' ? 'DESC' : 'ASC';
+    const orderExpr =
+      intent.courseRankBy === 'pass_rate'
+        ? `ga.avg_pass_rate_pct ${dir} NULLS LAST, c.course_code ASC`
+        : intent.courseRankBy === 'mean_score'
+          ? `ga.avg_score ${dir} NULLS LAST, c.course_code ASC`
+          : intent.courseRankBy === 'enrollment'
+            ? `enrolled_students ${dir}, c.course_code ASC`
+            : 'c.subject ASC, c.grade_level_min ASC, c.course_code ASC';
+
+    const sql = `WITH section_agg AS (
+  SELECT
+    s.course_id,
+    COUNT(DISTINCT s.section_id)::int AS section_count,
+    COUNT(e.enrollment_id) FILTER (WHERE e.role = 'student' AND e.status = 'active')::int AS enrolled_students
+  FROM sections s
+  LEFT JOIN enrollments e ON e.section_id = s.section_id
+  GROUP BY s.course_id
+),
+grade_agg AS (
+  SELECT
+    course_id,
+    ROUND(AVG(mean_raw_score), 2) AS avg_score,
+    ROUND(AVG(pass_rate_pct), 1) AS avg_pass_rate_pct
+  FROM v_scenario2_section_grade_equity
+  GROUP BY course_id
+)
+SELECT
+  c.course_code,
+  c.title AS course_title,
+  c.subject,
+  o.name AS offering_org,
+  c.grade_level_min,
+  c.grade_level_max,
+  c.credits,
+  COALESCE(sa.section_count, 0)::int AS sections,
+  COALESCE(sa.enrolled_students, 0)::int AS enrolled_students,
+  ga.avg_score,
+  ga.avg_pass_rate_pct
+FROM courses c
+JOIN orgs o ON o.org_id = c.org_id
+LEFT JOIN section_agg sa ON sa.course_id = c.course_id
+LEFT JOIN grade_agg ga ON ga.course_id = c.course_id${whereBlock}
+ORDER BY ${orderExpr}`;
+
+    return {
+      sql,
+      interpretedQuestion:
+        'List Oakridge USD courses with subject, grade range, credits, section count, active enrollment, mean score, and pass rate.',
+      appliedDefinitions: [
+        'Performance metrics aggregate v_scenario2_section_grade_equity across active graded sections as of 2025-11-14.',
+      ],
+    };
+  }
+
   // Compositional student_filter query
   const selectCols: string[] = [
     'att.student_number',

@@ -1,14 +1,17 @@
 import { adminPool } from '@/db';
 import { readonlyPool } from '@/db/readonly';
 import { runNaturalLanguageQuery } from '@/lib/nlq/executor';
-import { interpretNaturalQuestion } from '@/lib/nlq/interpreter';
+import { interpretNaturalQuestion, isCanonicalAcceptanceScenario } from '@/lib/nlq/interpreter';
 import {
+  AgenticSqlToolInput,
+  AgenticSqlToolOutput,
   getConfiguredLlmProvider,
+  runAgenticSqlAssistantWithExternalLlm,
   synthesizeNarrativeWithExternalLlm,
   translateWithExternalLlm,
 } from '@/lib/nlq/llm-translator';
 import { generateSqlFromIntent } from '@/lib/nlq/sql-generator';
-import { MAX_NLQ_ROWS, validateAndBoundSql } from '@/lib/nlq/sql-guard';
+import { extractDirectReadOnlySql, MAX_NLQ_ROWS, validateAndBoundSql } from '@/lib/nlq/sql-guard';
 import { NLQResponse } from '@/lib/nlq/types';
 import { RetrievedKnowledgeChunk, retrieveKnowledgeFull } from './retriever';
 import {
@@ -30,6 +33,7 @@ export interface OrchestratorCallbacks {
   onStatus?: (stage: string) => void;
   onRagSources?: (sources: RagSourceItem[]) => void;
   onSqlResult?: (sqlExecution: AssistantSqlExecution) => void;
+  onSqlExecutions?: (sqlExecutions: AssistantSqlExecution[]) => void;
   onSimilarStudents?: (students: AssistantSimilarStudent[]) => void;
   onActionLinks?: (links: AssistantActionLink[]) => void;
 }
@@ -431,6 +435,12 @@ async function resolveTargetStudentNumber(
   }
 
   return null;
+}
+
+function isCustomStudentDataQuery(message: string): boolean {
+  return /\b(daily|by\s+date|each\s+day|attendance\s+(?:log|history|dates?|records?)|minutes\s+late|tardy|tardies|dropped|transfer(?:red)?|mp[123]\b|marking\s+period|all\s+snapshots?|grade\s+progression|teachers?|instructors?|room|period|notes|email|recorded_by|enrolled_?date)\b/i.test(
+    message,
+  );
 }
 
 async function handleStudentRoute(params: {
@@ -1155,7 +1165,7 @@ async function executeGuardedSql(params: {
   rawSql: string;
   interpretedQuestion: string;
   appliedDefinitions: string[];
-  translatorMode: 'local-semantic' | 'openai' | 'gemini';
+  translatorMode: 'local-semantic' | 'openai' | 'gemini' | 'direct-sql';
   limit?: number;
 }): Promise<NLQResponse> {
   const start = Date.now();
@@ -1505,18 +1515,19 @@ ORDER BY avg_pass_rate_pct ASC, course_code ASC`;
   };
 }
 
-function buildAnalyticalActionLinks(
-  nlqRes: NLQResponse,
+function buildActionLinksFromColumnsAndRows(
+  columns: string[],
+  rows: Record<string, unknown>[],
   forcedCourseCode?: string,
+  intent?: NLQResponse['intent'],
 ): AssistantActionLink[] {
   const links: AssistantActionLink[] = [];
-  const intent = nlqRes.intent;
 
-  if (intent?.type === 'section_comparison' || nlqRes.columns.includes('adjusted_residual')) {
+  if (intent?.type === 'section_comparison' || columns.includes('adjusted_residual')) {
     const code =
       forcedCourseCode ??
       intent?.courseCode ??
-      String(nlqRes.rows[0]?.course_code ?? 'HS-ALG2');
+      String(rows[0]?.course_code ?? 'HS-ALG2');
     links.push({
       label: `Open ${code} Section Equity`,
       href: `/sections?courseCode=${encodeURIComponent(code)}`,
@@ -1525,7 +1536,10 @@ function buildAnalyticalActionLinks(
   } else if (
     intent?.decliningCoursesFilter ||
     intent?.riskFilter ||
-    intent?.attendanceRateFilter
+    intent?.attendanceRateFilter ||
+    columns.includes('factor_code') ||
+    columns.includes('risk_score') ||
+    columns.includes('declining_courses')
   ) {
     links.push({
       label: 'Open Early-Warning Analytics',
@@ -1543,9 +1557,29 @@ function buildAnalyticalActionLinks(
       href: '/rosters',
       description: 'Inspect section-level student performance',
     });
-  } else if (nlqRes.rows.length > 0 && typeof nlqRes.rows[0]?.student_number === 'string') {
-    const firstStuNum = String(nlqRes.rows[0].student_number);
-    const firstStuName = String(nlqRes.rows[0].student_name ?? firstStuNum);
+  } else if (
+    intent?.type === 'teacher_sections' ||
+    intent?.type === 'section_schedule' ||
+    columns.includes('sections_taught') ||
+    columns.includes('open_seats')
+  ) {
+    links.push({
+      label: 'Open Teacher Rosters',
+      href: '/rosters',
+      description: 'Inspect teacher section rosters & grades',
+    });
+  } else if (intent?.type === 'course_catalog' && typeof rows[0]?.course_code === 'string') {
+    const code = String(rows[0].course_code);
+    links.push({
+      label: `Inspect ${code} Section Equity`,
+      href: `/sections?courseCode=${encodeURIComponent(code)}`,
+      description: 'Compare section grade distributions for top listed course',
+    });
+  }
+
+  if (rows.length > 0 && typeof rows[0]?.student_number === 'string') {
+    const firstStuNum = String(rows[0].student_number);
+    const firstStuName = String(rows[0].student_name ?? firstStuNum);
     links.push({
       label: `Open ${firstStuName} Student 360`,
       href: `/students/${firstStuNum}`,
@@ -1554,6 +1588,18 @@ function buildAnalyticalActionLinks(
   }
 
   return links.slice(0, 3);
+}
+
+function buildAnalyticalActionLinks(
+  nlqRes: NLQResponse,
+  forcedCourseCode?: string,
+): AssistantActionLink[] {
+  return buildActionLinksFromColumnsAndRows(
+    nlqRes.columns,
+    nlqRes.rows,
+    forcedCourseCode,
+    nlqRes.intent,
+  );
 }
 
 function buildAnalyticalMarkdown(
@@ -1648,7 +1694,104 @@ function buildAnalyticalMarkdown(
     return lines.join('\n');
   }
 
-  // 4. Student list results (Scenario 1, Scenario 3, failing, incomplete, flagged, etc.)
+  // 3b. Risk model summary & factor contributions
+  if (nlqRes.columns.includes('factor_code') && nlqRes.columns.includes('cv_roc_auc')) {
+    const first = rows[0];
+    lines.push(
+      `**Early-Warning Model (${first.model_version}, ${first.algorithm})** trained as of \`${first.as_of_date}\` [SQL]${ragCite}:`,
+    );
+    lines.push(
+      `- **Cross-Validated ROC-AUC:** **${Number(first.cv_roc_auc).toFixed(4)}** · **PR-AUC:** **${Number(first.cv_pr_auc).toFixed(4)}**`,
+    );
+    lines.push('');
+    lines.push(`**Feature Factor Breakdown (${rowCount} factors):**`);
+    for (const r of rows) {
+      const meanContrib = Number(r.mean_log_odds_contribution ?? 0);
+      const sign = meanContrib >= 0 ? '+' : '';
+      lines.push(
+        `- **${r.factor_code}:** avg |contribution| **${Number(r.mean_abs_contribution).toFixed(3)}** (mean ${sign}${meanContrib.toFixed(3)} log-odds across ${r.students_affected} students)`,
+      );
+    }
+    return lines.join('\n');
+  }
+
+  // 3c. Teacher section load
+  if (nlqRes.columns.includes('teacher_name') && nlqRes.columns.includes('sections_taught')) {
+    lines.push(`Found **${rowCount} teacher${rowCount === 1 ? '' : 's'}** in Oakridge USD [SQL]${ragCite}:`);
+    lines.push('');
+    for (const r of rows.slice(0, 10)) {
+      lines.push(
+        `- **${r.teacher_name}** (${r.department}, ${r.school_name}): **${r.sections_taught} sections** · **${r.active_students}** active students · Courses: \`${r.courses_taught ?? '—'}\``,
+      );
+    }
+    if (rowCount > 10) {
+      lines.push('');
+      lines.push(`*Showing top 10 of **${rowCount}** teachers — expand the inline table below for all rows.*`);
+    }
+    return lines.join('\n');
+  }
+
+  // 3d. Course catalog / pass-rate summary
+  if (nlqRes.columns.includes('course_code') && nlqRes.columns.includes('sections')) {
+    lines.push(`Found **${rowCount} course${rowCount === 1 ? '' : 's'}** matching your criteria [SQL]${ragCite}:`);
+    lines.push('');
+    for (const r of rows.slice(0, 10)) {
+      const scoreText =
+        r.avg_score !== null && r.avg_score !== undefined
+          ? `mean **${Number(r.avg_score).toFixed(1)}**`
+          : 'no grades yet';
+      const passText =
+        r.avg_pass_rate_pct !== null && r.avg_pass_rate_pct !== undefined
+          ? ` · pass rate **${Number(r.avg_pass_rate_pct).toFixed(1)}%**`
+          : '';
+      lines.push(
+        `- **${r.course_code} — ${r.course_title}** (${r.subject}, ${r.sections} sections, ${r.enrolled_students} enrolled): ${scoreText}${passText}`,
+      );
+    }
+    if (rowCount > 10) {
+      lines.push('');
+      lines.push(`*Showing top 10 of **${rowCount}** courses — expand the inline table below for the complete list.*`);
+    }
+    return lines.join('\n');
+  }
+
+  // 3e. Section schedule / rooms / capacity
+  if (nlqRes.columns.includes('section_code') && nlqRes.columns.includes('open_seats')) {
+    lines.push(`Found **${rowCount} section${rowCount === 1 ? '' : 's'}** [SQL]${ragCite}:`);
+    lines.push('');
+    for (const r of rows.slice(0, 10)) {
+      lines.push(
+        `- **${r.section_code}** (${r.course_title}) · P${r.period_number} · Room **${r.room}** · Teacher: ${r.primary_teacher ?? 'TBA'} · **${r.enrolled_students}/${r.max_capacity}** enrolled (**${r.open_seats}** open)`,
+      );
+    }
+    if (rowCount > 10) {
+      lines.push('');
+      lines.push(`*Showing first 10 of **${rowCount}** sections — inspect the inline table below for all rows.*`);
+    }
+    return lines.join('\n');
+  }
+
+  // 3f. Calendar non-instructional holidays / monthly counts
+  if (nlqRes.columns.includes('calendar_date') && nlqRes.columns.includes('day_label')) {
+    lines.push(`Found **${rowCount} weekday non-instructional dates** in \`school_calendar\` [SQL]${ragCite}:`);
+    lines.push('');
+    for (const r of rows.slice(0, 12)) {
+      lines.push(`- **${r.calendar_date}** (${r.weekday}): ${r.day_label}`);
+    }
+    return lines.join('\n');
+  }
+  if (nlqRes.columns.includes('month_label') && nlqRes.columns.includes('instructional_days')) {
+    lines.push(`**Oakridge Fall 2025 Instructional Calendar Breakdown (${rowCount} months)** [SQL]${ragCite}:`);
+    lines.push('');
+    for (const r of rows) {
+      lines.push(
+        `- **${r.month_label}:** **${r.instructional_days}** instructional days · ${r.non_instructional_days} non-instructional days`,
+      );
+    }
+    return lines.join('\n');
+  }
+
+  // 4. Student list results (Scenario 1, Scenario 3, failing, incomplete, flagged, tardies, GPA, dropped)
   if (nlqRes.columns.includes('student_number')) {
     const shown = rows.slice(0, 8);
     lines.push(
@@ -1666,6 +1809,15 @@ function buildAnalyticalMarkdown(
         metrics.push(
           `**${r.sept_missed_days} Sept missed days**${r.sept_unexcused_days !== undefined ? ` (${r.sept_unexcused_days} unexcused)` : ''}`,
         );
+      }
+      if (r.ytd_tardies !== undefined) {
+        metrics.push(`**${r.ytd_tardies} YTD tardies** (${r.total_minutes_late ?? 0} mins late)`);
+      }
+      if (r.prior_year_gpa !== undefined && r.prior_year_gpa !== null) {
+        metrics.push(`prior GPA **${Number(r.prior_year_gpa).toFixed(2)}**${r.incoming_band ? ` (${r.incoming_band})` : ''}`);
+      }
+      if (r.section_code !== undefined && r.end_date !== undefined) {
+        metrics.push(`dropped **${r.section_code}** (${r.course_code}) on ${r.end_date}`);
       }
       if (r.attendance_rate_30d !== undefined) {
         metrics.push(`30d att: **${formatPct(Number(r.attendance_rate_30d))}**`);
@@ -1685,12 +1837,15 @@ function buildAnalyticalMarkdown(
       if (r.mean_current_score !== undefined && r.mean_current_score !== null) {
         metrics.push(`mean **${Number(r.mean_current_score).toFixed(1)}**`);
       }
+      if (r.current_mean_score !== undefined && r.current_mean_score !== null) {
+        metrics.push(`current mean **${Number(r.current_mean_score).toFixed(1)}**`);
+      }
       if (r.risk_score !== undefined && r.risk_score !== null) {
         metrics.push(`risk **${Number(r.risk_score).toFixed(3)}**`);
       }
 
       const detailStr = metrics.length > 0 ? ` — ${metrics.join(' · ')}` : '';
-      lines.push(`- [${stuName}](/students/${stuNum}) (\`${stuNum}\`, ${grade})${detailStr}`);
+      lines.push(`- [${stuName}](/students/${stuNum}) (\`${stuNum}\`${grade ? `, ${grade}` : ''})${detailStr}`);
     }
 
     if (rowCount > shown.length) {
@@ -1794,6 +1949,328 @@ async function handleConversationalFallback(params: {
   };
 }
 
+async function handleDirectSqlRoute(params: {
+  directSql: string;
+  message: string;
+  pageContext?: AssistantPageContext;
+  history?: AssistantHistoryTurn[];
+  chunks: RetrievedKnowledgeChunk[];
+  ragSources: RagSourceItem[];
+  callbacks?: OrchestratorCallbacks;
+  startMs: number;
+}): Promise<OrchestratorResult> {
+  const { directSql, message, pageContext, history, chunks, ragSources, callbacks, startMs } = params;
+  callbacks?.onStatus?.('Validating & executing read-only SQL (nlq_reader)...');
+
+  const nlqRes = await executeGuardedSql({
+    question: message,
+    rawSql: directSql,
+    interpretedQuestion:
+      'Execute custom read-only PostgreSQL SELECT/WITH query under restricted role nlq_reader.',
+    appliedDefinitions: [
+      'Direct read-only SQL validated by sql-guard and bounded to MAX_NLQ_ROWS = 200 under nlq_reader.',
+    ],
+    translatorMode: 'direct-sql',
+    limit: MAX_NLQ_ROWS,
+  });
+
+  if (nlqRes.status === 'rejected') {
+    const rejectionReason =
+      nlqRes.errorMessage ?? 'Query blocked by Oakridge USD read-only SQL guardrails.';
+    const actionLinks: AssistantActionLink[] = [];
+    callbacks?.onActionLinks?.(actionLinks);
+    return {
+      content:
+        `**Query blocked by read-only SQL safety guardrails.**\n\n` +
+        `${rejectionReason}\n\n` +
+        `Only single read-only \`SELECT\` or \`WITH\` queries referencing approved academic/analytics tables and views under \`nlq_reader\` are permitted.`,
+      parts: {
+        ragSources,
+        sqlExecution: null,
+        actionLinks,
+        pageContext,
+        rejected: true,
+        rejectionReason,
+      },
+      metadata: {
+        route: 'rejected',
+        executionMs: Date.now() - startMs,
+        dbRole: 'nlq_reader',
+        translatorMode: 'direct-sql',
+      },
+    };
+  }
+
+  if (nlqRes.status === 'error') {
+    const actionLinks: AssistantActionLink[] = [];
+    callbacks?.onActionLinks?.(actionLinks);
+    const failedExec: AssistantSqlExecution = {
+      interpretedQuestion: nlqRes.interpretedQuestion,
+      appliedDefinitions: nlqRes.appliedDefinitions,
+      sql: nlqRes.sql ?? directSql,
+      rowCount: 0,
+      executionMs: nlqRes.executionMs,
+      dbRole: 'nlq_reader',
+      translatorMode: 'direct-sql',
+      columns: [],
+      previewRows: [],
+    };
+    callbacks?.onSqlResult?.(failedExec);
+    callbacks?.onSqlExecutions?.([failedExec]);
+
+    return {
+      content: `The read-only PostgreSQL query returned an error under \`nlq_reader\`: \`${nlqRes.errorMessage ?? 'Unknown database error'}\`. Expand **Executed SQL** below to inspect the query.`,
+      parts: {
+        ragSources,
+        sqlExecution: failedExec,
+        sqlExecutions: [failedExec],
+        actionLinks,
+        pageContext,
+      },
+      metadata: {
+        route: 'sql-error',
+        executionMs: Date.now() - startMs,
+        dbRole: 'nlq_reader',
+        translatorMode: 'direct-sql',
+      },
+    };
+  }
+
+  const sqlExecution: AssistantSqlExecution = {
+    interpretedQuestion: nlqRes.interpretedQuestion,
+    appliedDefinitions: nlqRes.appliedDefinitions,
+    sql: nlqRes.sql ?? directSql,
+    rowCount: nlqRes.rowCount,
+    executionMs: nlqRes.executionMs,
+    dbRole: 'nlq_reader',
+    translatorMode: 'direct-sql',
+    columns: nlqRes.columns,
+    previewRows: nlqRes.rows.slice(0, PREVIEW_ROW_LIMIT),
+  };
+  callbacks?.onSqlResult?.(sqlExecution);
+  callbacks?.onSqlExecutions?.([sqlExecution]);
+
+  const actionLinks = buildActionLinksFromColumnsAndRows(nlqRes.columns, nlqRes.rows);
+  callbacks?.onActionLinks?.(actionLinks);
+
+  callbacks?.onStatus?.('Synthesizing answer...');
+  let finalContent = buildAnalyticalMarkdown(nlqRes, chunks);
+  let synthesisMode = 'direct-sql-deterministic';
+
+  if (getConfiguredLlmProvider()) {
+    try {
+      const llm = await synthesizeNarrativeWithExternalLlm(
+        'You are an Oakridge USD K-12 analytics assistant. Summarize the exact result returned by the user-provided read-only SQL query concisely in Markdown. Cite [SQL], never fabricate values, and link any student rows using [Student Name](/students/<student_number>).',
+        `Executed SQL:\n${sqlExecution.sql}\n\nTotal Rows Returned: ${nlqRes.rowCount}\nTop Rows JSON:\n${JSON.stringify(nlqRes.rows.slice(0, 20))}`,
+        history?.map((h) => ({ role: h.role, content: h.content })),
+      );
+      if (llm?.text) {
+        finalContent = llm.text;
+        synthesisMode = `direct-sql-${llm.provider}`;
+      }
+    } catch (err) {
+      console.warn('[rag/orchestrator] Direct SQL LLM synthesis fallback:', err);
+    }
+  }
+
+  return {
+    content: finalContent,
+    parts: {
+      ragSources,
+      sqlExecution,
+      sqlExecutions: [sqlExecution],
+      actionLinks,
+      pageContext,
+    },
+    metadata: {
+      route: 'direct-sql',
+      rowCount: nlqRes.rowCount,
+      executionMs: Date.now() - startMs,
+      dbRole: 'nlq_reader',
+      translatorMode: 'direct-sql',
+      synthesisMode,
+    },
+  };
+}
+
+async function handleAgenticLlmRoute(params: {
+  message: string;
+  resolvedStudentNumber: string | null;
+  pageContext?: AssistantPageContext;
+  history?: AssistantHistoryTurn[];
+  chunks: RetrievedKnowledgeChunk[];
+  ragSources: RagSourceItem[];
+  callbacks?: OrchestratorCallbacks;
+  startMs: number;
+}): Promise<OrchestratorResult | null> {
+  const {
+    message,
+    resolvedStudentNumber,
+    pageContext,
+    history,
+    chunks,
+    ragSources,
+    callbacks,
+    startMs,
+  } = params;
+  const llmProvider = getConfiguredLlmProvider();
+  if (!llmProvider) return null;
+
+  callbacks?.onStatus?.(
+    `Planning custom read-only SQL (${llmProvider === 'openai' ? 'OpenAI' : 'Gemini'})...`,
+  );
+
+  const executedSqlList: AssistantSqlExecution[] = [];
+  const rawOutputs: AgenticSqlToolOutput[] = [];
+
+  const promptMessage =
+    resolvedStudentNumber && !message.toUpperCase().includes(resolvedStudentNumber)
+      ? `${message}\n[Context Note: Deictic student reference resolves to ${resolvedStudentNumber}.]`
+      : message;
+
+  const agenticResult = await runAgenticSqlAssistantWithExternalLlm({
+    message: promptMessage,
+    pageContext,
+    ragContext: buildRagPromptContext(chunks),
+    history,
+    onStatus: callbacks?.onStatus,
+    maxToolCalls: 3,
+    executeSqlTool: async (toolInput: AgenticSqlToolInput): Promise<AgenticSqlToolOutput> => {
+      const nlqRes = await executeGuardedSql({
+        question: message,
+        rawSql: toolInput.sql,
+        interpretedQuestion: toolInput.interpretedQuestion,
+        appliedDefinitions: toolInput.appliedDefinitions,
+        translatorMode: llmProvider,
+        limit: toolInput.limit ?? MAX_NLQ_ROWS,
+      });
+
+      const sqlExec: AssistantSqlExecution = {
+        interpretedQuestion: nlqRes.interpretedQuestion,
+        appliedDefinitions: nlqRes.appliedDefinitions,
+        sql: nlqRes.sql ?? toolInput.sql,
+        rowCount: nlqRes.rowCount,
+        executionMs: nlqRes.executionMs,
+        dbRole: 'nlq_reader',
+        translatorMode: llmProvider,
+        columns: nlqRes.columns,
+        previewRows: nlqRes.rows.slice(0, PREVIEW_ROW_LIMIT),
+      };
+
+      if (nlqRes.status !== 'rejected') {
+        executedSqlList.push(sqlExec);
+        callbacks?.onSqlResult?.(sqlExec);
+        callbacks?.onSqlExecutions?.([...executedSqlList]);
+      }
+
+      const out: AgenticSqlToolOutput = {
+        status: nlqRes.status,
+        sql: nlqRes.sql ?? toolInput.sql,
+        interpretedQuestion: nlqRes.interpretedQuestion,
+        appliedDefinitions: nlqRes.appliedDefinitions,
+        rowCount: nlqRes.rowCount,
+        truncated: nlqRes.truncated,
+        executionMs: nlqRes.executionMs,
+        columns: nlqRes.columns,
+        rows: nlqRes.rows,
+        errorMessage: nlqRes.errorMessage,
+      };
+      rawOutputs.push(out);
+      return out;
+    },
+  });
+
+  if (!agenticResult) return null;
+
+  const succeededOutputs = rawOutputs.filter((q) => q.status === 'success');
+  const rejectedOutputs = rawOutputs.filter((q) => q.status === 'rejected');
+  const allRejected =
+    rawOutputs.length > 0 &&
+    succeededOutputs.length === 0 &&
+    rejectedOutputs.length === rawOutputs.length;
+
+  if (allRejected) {
+    const rejectionReason =
+      rejectedOutputs[rejectedOutputs.length - 1]?.errorMessage ??
+      'Query blocked by Oakridge USD read-only SQL guardrails.';
+    const actionLinks: AssistantActionLink[] = [];
+    callbacks?.onActionLinks?.(actionLinks);
+    return {
+      content:
+        `**Request blocked by read-only SQL guardrails.**\n\n` +
+        `${rejectionReason}`,
+      parts: {
+        ragSources,
+        sqlExecution: null,
+        actionLinks,
+        pageContext,
+        rejected: true,
+        rejectionReason,
+      },
+      metadata: {
+        route: 'rejected',
+        executionMs: Date.now() - startMs,
+        dbRole: 'nlq_reader',
+        translatorMode: `${agenticResult.provider}-agentic`,
+      },
+    };
+  }
+
+  let primarySql: AssistantSqlExecution | null = null;
+  let lastSuccessOut: AgenticSqlToolOutput | null = null;
+  for (let i = rawOutputs.length - 1; i >= 0; i--) {
+    if (rawOutputs[i].status === 'success') {
+      lastSuccessOut = rawOutputs[i];
+      break;
+    }
+  }
+  if (lastSuccessOut) {
+    primarySql = {
+      interpretedQuestion: lastSuccessOut.interpretedQuestion,
+      appliedDefinitions: lastSuccessOut.appliedDefinitions,
+      sql: lastSuccessOut.sql,
+      rowCount: lastSuccessOut.rowCount,
+      executionMs: lastSuccessOut.executionMs,
+      dbRole: 'nlq_reader',
+      translatorMode: agenticResult.provider,
+      columns: lastSuccessOut.columns,
+      previewRows: lastSuccessOut.rows.slice(0, PREVIEW_ROW_LIMIT),
+    };
+  } else if (executedSqlList.length > 0) {
+    primarySql = executedSqlList[executedSqlList.length - 1];
+  }
+
+  if (primarySql) {
+    callbacks?.onSqlResult?.(primarySql);
+    callbacks?.onSqlExecutions?.(executedSqlList);
+  }
+
+  const actionLinks = lastSuccessOut
+    ? buildActionLinksFromColumnsAndRows(lastSuccessOut.columns, lastSuccessOut.rows)
+    : [];
+  callbacks?.onActionLinks?.(actionLinks);
+
+  return {
+    content: agenticResult.text,
+    parts: {
+      ragSources,
+      sqlExecution: primarySql,
+      ...(executedSqlList.length > 0 ? { sqlExecutions: executedSqlList } : {}),
+      actionLinks,
+      pageContext,
+    },
+    metadata: {
+      route: executedSqlList.length > 0 ? 'rag-sql-agentic' : 'rag-agentic',
+      queryCount: executedSqlList.length,
+      rowCount: primarySql?.rowCount ?? 0,
+      executionMs: Date.now() - startMs,
+      dbRole: 'nlq_reader',
+      translatorMode: `${agenticResult.provider}-agentic`,
+      model: agenticResult.model,
+    },
+  };
+}
+
 export async function runAssistantTurn(params: {
   message: string;
   pageContext?: AssistantPageContext;
@@ -1854,9 +2331,24 @@ export async function runAssistantTurn(params: {
   const ragSources = stripChunksToSources(chunks);
   callbacks?.onRagSources?.(ragSources);
 
-  // 3A. Student-Specific / Page-Context / Similar Peers Route
+  // 3A. Direct User-Supplied Read-Only SQL Route
+  const directSql = extractDirectReadOnlySql(message);
+  if (directSql) {
+    return handleDirectSqlRoute({
+      directSql,
+      message,
+      pageContext,
+      history,
+      chunks,
+      ragSources,
+      callbacks,
+      startMs,
+    });
+  }
+
+  // 3B. Student-Specific / Page-Context / Similar Peers Route
   const targetStudentNumber = await resolveTargetStudentNumber(message, pageContext, history);
-  if (targetStudentNumber) {
+  if (targetStudentNumber && !isCustomStudentDataQuery(message)) {
     return handleStudentRoute({
       studentIdentifier: targetStudentNumber,
       message,
@@ -1869,8 +2361,12 @@ export async function runAssistantTurn(params: {
     });
   }
 
-  // 3B. Pure Policy / Operational Definition / Schema Explanation Route
-  if (!COHORT_ANALYTICAL_PATTERN.test(message) && POLICY_DEFINITION_PATTERN.test(message)) {
+  // 3C. Pure Policy / Operational Definition / Schema Explanation Route
+  const asksForLiveData =
+    /\b(how\s+many|count|list|show|top|highest|lowest|average|mean|roc[\s-]*auc|pr[\s-]*auc|rank|factors?\s+by|which\s+students|who\s+|tardies|minutes\s+late|dropped|open\s+seats|pass\s*rate|gpa)\b/i.test(
+      message,
+    );
+  if (!COHORT_ANALYTICAL_PATTERN.test(message) && POLICY_DEFINITION_PATTERN.test(message) && !asksForLiveData) {
     return handlePolicyRoute({
       message,
       pageContext,
@@ -1882,7 +2378,28 @@ export async function runAssistantTurn(params: {
     });
   }
 
-  // 3C. Analytical / Natural-Language-to-SQL Route (Scenario 1-3 exact parity + ad-hoc)
+  // 3D. Agentic Custom SQL Assistant (OpenAI / Gemini tool-calling loop with full 16-table + 5-view schema)
+  if (getConfiguredLlmProvider() && !isCanonicalAcceptanceScenario(message)) {
+    try {
+      const agentic = await handleAgenticLlmRoute({
+        message,
+        resolvedStudentNumber: targetStudentNumber,
+        pageContext,
+        history,
+        chunks,
+        ragSources,
+        callbacks,
+        startMs,
+      });
+      if (agentic) {
+        return agentic;
+      }
+    } catch (err) {
+      console.warn('[rag/orchestrator] Agentic LLM route failed, falling back cleanly:', err);
+    }
+  }
+
+  // 3E. Deterministic Analytical / Expanded Local Semantic Fallback Route
   return handleAnalyticalRoute({
     message,
     pageContext,
