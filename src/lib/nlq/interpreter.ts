@@ -1,0 +1,317 @@
+import { ComparisonOp, InterpretedIntent, TimeWindow } from './types';
+
+const NUMBER_WORDS: Record<string, number> = {
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+};
+
+const COURSE_ALIASES: Array<{ pattern: RegExp; code: string; label: string }> = [
+  { pattern: /\b(hs-alg2|algebra\s*(?:ii|2))\b/i, code: 'HS-ALG2', label: 'Algebra II (HS-ALG2)' },
+  { pattern: /\b(hs-eng10|english\s*10)\b/i, code: 'HS-ENG10', label: 'English 10 (HS-ENG10)' },
+  { pattern: /\b(hs-chem|chemistry)\b/i, code: 'HS-CHEM', label: 'Chemistry (HS-CHEM)' },
+  { pattern: /\b(hs-geom|geometry)\b/i, code: 'HS-GEOM', label: 'Geometry (HS-GEOM)' },
+  { pattern: /\b(hs-whist|world\s*history)\b/i, code: 'HS-WHIST', label: 'World History (HS-WHIST)' },
+  { pattern: /\b(dist-alg1|algebra\s*(?:i|1))\b/i, code: 'DIST-ALG1', label: 'Algebra I (DIST-ALG1)' },
+  { pattern: /\b(k8-math8|pre-?algebra)\b/i, code: 'K8-MATH8', label: 'Grade 8 Pre-Algebra (K8-MATH8)' },
+  { pattern: /\b(hs-bio|biology)\b/i, code: 'HS-BIO', label: 'Biology (HS-BIO)' },
+  { pattern: /\b(hs-eng9|english\s*9)\b/i, code: 'HS-ENG9', label: 'English 9 (HS-ENG9)' },
+  { pattern: /\b(hs-eng11|english\s*11)\b/i, code: 'HS-ENG11', label: 'English 11 (HS-ENG11)' },
+  { pattern: /\b(hs-precalc|pre-?calculus)\b/i, code: 'HS-PRECALC', label: 'Pre-Calculus (HS-PRECALC)' },
+];
+
+const UNSAFE_QUESTION_PATTERNS: RegExp[] = [
+  /\b(drop\s+table|delete\s+from|truncate\s+table|insert\s+into|update\s+\w+\s+set|alter\s+table|create\s+table)\b/i,
+  /\b(delete\s+all|remove\s+all|erase|wipe|modify\s+grades|change\s+grades|grant\s+admin)\b/i,
+  /;\s*(select|drop|delete|update|insert|alter)/i,
+  /\bpg_sleep|pg_read_file|information_schema\b/i,
+];
+
+function parseNumberToken(token: string): number | null {
+  const clean = token.trim().toLowerCase();
+  if (/^\d+(\.\d+)?$/.test(clean)) return Number(clean);
+  if (clean in NUMBER_WORDS) return NUMBER_WORDS[clean];
+  return null;
+}
+
+function parseOp(phrase: string): ComparisonOp {
+  const p = phrase.toLowerCase();
+  if (/more than|greater than|over|above|exceeding|>/.test(p) && !/or more|at least|>=/.test(p)) {
+    return '>';
+  }
+  if (/at least|or more|>=|minimum/.test(p)) {
+    return '>=';
+  }
+  if (/fewer than|less than|under|below|</.test(p) && !/or fewer|at most|<=/.test(p)) {
+    return '<';
+  }
+  if (/at most|or fewer|or less|no more than|<=/.test(p)) {
+    return '<=';
+  }
+  if (/exactly|=/.test(p)) {
+    return '=';
+  }
+  return '>';
+}
+
+function parseWindow(q: string): TimeWindow {
+  if (/\b(september|sept\.?)\b/i.test(q)) return 'september_2025';
+  if (/\b(october|oct\.?)\b/i.test(q)) return 'october_2025';
+  if (/\b(november|nov\.?)\b/i.test(q)) return 'november_2025';
+  if (/\b(last\s+30\s+days|past\s+30\s+days|30[\s-]*day|past\s+month)\b/i.test(q)) {
+    return 'last_30_days';
+  }
+  if (/\b(ytd|year[\s-]*to[\s-]*date|this\s+semester|fall\s+term|overall)\b/i.test(q)) {
+    return 'ytd';
+  }
+  return 'last_30_days';
+}
+
+export interface InterpretResult {
+  ok: boolean;
+  intent?: InterpretedIntent;
+  rejectionReason?: string;
+}
+
+export function interpretNaturalQuestion(rawQuestion: string): InterpretResult {
+  const q = rawQuestion.trim();
+  if (!q || q.length < 4) {
+    return {
+      ok: false,
+      rejectionReason: 'Please enter a complete question about Oakridge students, attendance, grades, or sections.',
+    };
+  }
+
+  for (const pat of UNSAFE_QUESTION_PATTERNS) {
+    if (pat.test(q)) {
+      return {
+        ok: false,
+        rejectionReason:
+          'Refused: the natural-language query interface is strictly read-only and does not execute modifications, DDL, or system-catalog probes.',
+      };
+    }
+  }
+
+  // 1. Section distribution comparison intent
+  if (
+    /\b(section|sections)\b/i.test(q) &&
+    /\b(grade|grades|distribution|compare|equity|residual|incoming|gpa|pass\s*rate|performance)\b/i.test(q)
+  ) {
+    let courseCode = 'HS-ALG2';
+    for (const c of COURSE_ALIASES) {
+      if (c.pattern.test(q)) {
+        courseCode = c.code;
+        break;
+      }
+    }
+    return {
+      ok: true,
+      intent: {
+        type: 'section_comparison',
+        courseCode,
+        limit: 50,
+      },
+    };
+  }
+
+  // 2. Counselor caseload intent
+  if (/\b(counselor|counselors|caseload|caseloads)\b/i.test(q)) {
+    return {
+      ok: true,
+      intent: {
+        type: 'counselor_caseload',
+        limit: 20,
+      },
+    };
+  }
+
+  // 3. School / grade summary intent
+  if (
+    /\b(by school|per school|each school|school summary|by grade|grade summary|enrollment count|how many students)\b/i.test(
+      q,
+    ) &&
+    !/\b(which students|who missed|who failed|list students|students with|10th graders|9th graders|11th graders|12th graders)\b/i.test(
+      q,
+    )
+  ) {
+    return {
+      ok: true,
+      intent: {
+        type: 'school_summary',
+        limit: 50,
+      },
+    };
+  }
+
+  // 4. Compositional student filter intent
+  const intent: InterpretedIntent = { type: 'student_filter', limit: 200 };
+  const qLower = q.toLowerCase();
+
+  // Grade levels
+  const grades = new Set<number>();
+  if (/\bkindergarten\b|\bgrade\s*k\b/i.test(qLower)) grades.add(0);
+  const ordMatches = qLower.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)\s*(?:grade|graders?)\b/g);
+  for (const m of ordMatches) {
+    const g = Number(m[1]);
+    if (g >= 1 && g <= 12) grades.add(g);
+  }
+  const wordGrades: Array<[RegExp, number]> = [
+    [/\bninth\s*(?:grade|graders?)\b/, 9],
+    [/\btenth\s*(?:grade|graders?)\b/, 10],
+    [/\beleventh\s*(?:grade|graders?)\b/, 11],
+    [/\btwelfth\s*(?:grade|graders?)\b/, 12],
+    [/\beighth\s*(?:grade|graders?)\b/, 8],
+    [/\bseventh\s*(?:grade|graders?)\b/, 7],
+    [/\bsixth\s*(?:grade|graders?)\b/, 6],
+  ];
+  for (const [pat, g] of wordGrades) {
+    if (pat.test(qLower)) grades.add(g);
+  }
+  const gradeNumMatches = qLower.matchAll(/\bgrade\s*(\d{1,2})\b/g);
+  for (const m of gradeNumMatches) {
+    const g = Number(m[1]);
+    if (g >= 1 && g <= 12) grades.add(g);
+  }
+  if (grades.size > 0) {
+    intent.gradeLevels = Array.from(grades).sort((a, b) => a - b);
+  }
+
+  // School filter
+  if (/\boakridge\s*high\b|\bhigh\s*school(?:ers)?\b/i.test(qLower)) {
+    intent.schoolId = 'ORG-HS-01';
+    intent.schoolLevel = 'high';
+  } else if (/\boakridge\s*k-?8\b|\bk-?8\b/i.test(qLower)) {
+    intent.schoolId = 'ORG-K8-01';
+    intent.schoolLevel = 'k8';
+  } else if (/\bmiddle\s*school(?:ers)?\b/i.test(qLower) && !intent.gradeLevels) {
+    intent.gradeLevels = [6, 7, 8];
+    intent.schoolId = 'ORG-K8-01';
+  } else if (/\belementary\b/i.test(qLower) && !intent.gradeLevels) {
+    intent.gradeLevels = [0, 1, 2, 3, 4, 5];
+    intent.schoolId = 'ORG-K8-01';
+  }
+
+  // Attendance rate filter (e.g., "attendance below 85%", "under 90% attendance")
+  const attRateMatch = qLower.match(
+    /(?:attendance(?:\s+rate)?\s*(?:is|was|of)?\s*(below|under|less than|at most|<=|<|above|over|at least|>=|>)\s*(\d{1,3}(?:\.\d+)?)\s*%?|(below|under|less than|at least|over|above)\s*(\d{1,3}(?:\.\d+)?)\s*%\s*attendance)/i,
+  );
+  if (attRateMatch) {
+    const phrase = attRateMatch[1] ?? attRateMatch[3] ?? '<';
+    const pct = Number(attRateMatch[2] ?? attRateMatch[4]);
+    if (!Number.isNaN(pct) && pct > 0 && pct <= 100) {
+      intent.attendanceRateFilter = {
+        window: /\b(ytd|semester|year)\b/i.test(qLower) ? 'ytd' : 'last_30_days',
+        op: parseOp(phrase),
+        rate: Number((pct / 100).toFixed(4)),
+      };
+    }
+  }
+
+  // Missed days / absences filter (e.g., "missed more than five days in September")
+  const absMatch = qLower.match(
+    /(?:missed|absent(?:\s+for)?|have|with|has)\s+(more than|greater than|over|at least|fewer than|less than|under|at most|no more than|exactly|>|>=|<|<=|=)?\s*(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s+or\s+(more|fewer|less))?\s+(?:unexcused\s+|excused\s+)?(?:school\s+|instructional\s+)?(?:days|absences)/i,
+  );
+  if (absMatch) {
+    const opPhrase = absMatch[3]
+      ? absMatch[3] === 'more'
+        ? 'at least'
+        : 'at most'
+      : (absMatch[1] ?? '>=');
+    const num = parseNumberToken(absMatch[2]);
+    if (num !== null) {
+      intent.absenceFilter = {
+        window: parseWindow(qLower),
+        op: parseOp(opPhrase),
+        days: num,
+        unexcusedOnly: /\bunexcused\b/i.test(qLower),
+      };
+    }
+  }
+
+  // Declining courses filter
+  const declMatch = qLower.match(
+    /declin(?:ing|ed)\s+(?:grades?\s+)?(?:in\s+)?(?:(at least|more than|>=|>)?\s*(\d+|one|two|three|four|five|six)(?:\s+or\s+more)?\s+)?(?:courses|classes|subjects)?/i,
+  );
+  if (declMatch || /\bgrades?\s+(?:dropping|declining)\b/i.test(qLower)) {
+    const numTok = declMatch?.[2];
+    const parsedNum = numTok ? parseNumberToken(numTok) : null;
+    const count = parsedNum ?? (/\bmultiple\b/i.test(qLower) ? 2 : 2);
+    const op = declMatch?.[1] && /more than|>/i.test(declMatch[1]) ? '>' : '>=';
+    intent.decliningCoursesFilter = { op, count };
+  }
+
+  // Academic status ("passing everything", "failing ...", "incomplete grades")
+  if (
+    /\b(passing\s+everything|passing\s+all|pass\s+all|passing\s+every|no\s+failing\s+grades|not\s+failing\s+any)\b/i.test(
+      qLower,
+    )
+  ) {
+    intent.academicFilter = { mode: 'passing_all' };
+  } else if (/\b(incomplete\s+grades?|missing\s+grades?|no\s+grade\s+snapshots?|incomplete\s+courses?)\b/i.test(qLower)) {
+    intent.academicFilter = { mode: 'incomplete_only' };
+  } else {
+    const failMatch = qLower.match(
+      /failing\s+(?:(at least|more than|>=|>|exactly)?\s*(\d+|one|two|three|four|five)(?:\s+or\s+more)?\s+)?(?:courses|classes|a course|a class|anything|any)?/i,
+    );
+    if (failMatch) {
+      const parsedNum = failMatch[2] ? parseNumberToken(failMatch[2]) : null;
+      intent.academicFilter = {
+        mode: 'failing_count',
+        op: failMatch[1] && /more than|>/i.test(failMatch[1]) ? '>' : '>=',
+        count: parsedNum ?? 1,
+      };
+    }
+  }
+
+  // Risk flag filter
+  if (/\b(flagged|at[\s-]*risk|early[\s-]*warning|risk\s+score)\b/i.test(qLower)) {
+    const scoreMatch = qLower.match(/risk\s*score\s*(?:above|over|>=|>|at least)\s*(0?\.\d+|\d+%)/i);
+    let minScore: number | undefined;
+    if (scoreMatch) {
+      const raw = scoreMatch[1];
+      minScore = raw.endsWith('%') ? Number(raw.slice(0, -1)) / 100 : Number(raw);
+    }
+    intent.riskFilter = {
+      flaggedOnly: minScore === undefined,
+      minScore,
+    };
+  }
+
+  // Ensure at least one domain filter was recognized
+  const hasAnyFilter =
+    Boolean(intent.gradeLevels?.length) ||
+    Boolean(intent.schoolId) ||
+    Boolean(intent.absenceFilter) ||
+    Boolean(intent.attendanceRateFilter) ||
+    Boolean(intent.academicFilter) ||
+    Boolean(intent.decliningCoursesFilter) ||
+    Boolean(intent.riskFilter);
+
+  if (!hasAnyFilter) {
+    return {
+      ok: false,
+      rejectionReason:
+        'I could not map that question to supported student, attendance, grade, risk, or section criteria. Try specifying a grade level, attendance threshold, September absences, passing/failing/declining courses, risk flags, or a course section comparison.',
+    };
+  }
+
+  return { ok: true, intent };
+}
