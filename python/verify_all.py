@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -80,6 +81,16 @@ def check(cond: bool, msg: str, failures: list[str], passes: list[str]) -> None:
 def stop_server_process(proc: subprocess.Popen | None) -> None:
     if proc is None:
         return
+    if os.name == "nt":
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        return
     try:
         os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(timeout=5)
@@ -118,25 +129,36 @@ def ensure_server_ready(
 
     port = parsed.port or 3000
     build_id = ROOT_DIR / ".next" / "BUILD_ID"
-    next_bin = ROOT_DIR / "node_modules" / ".bin" / "next"
-    if not next_bin.exists():
+    next_js = ROOT_DIR / "node_modules" / "next" / "dist" / "bin" / "next"
+    node_exe = shutil.which("node")
+    if not node_exe or not next_js.exists():
         return (
             False,
             None,
-            "Missing node_modules/.bin/next. Run `npm install` or `make setup` first.",
+            "Missing Node.js or node_modules/next. Run `npm install` or `make setup` first.",
         )
 
     if not build_id.exists():
         print("  Building Next.js production bundle before starting temporary verification server...")
-        subprocess.run(["npm", "run", "build"], cwd=ROOT_DIR, check=True)
+        npm_exe = shutil.which("npm")
+        if not npm_exe:
+            return False, None, "Missing npm executable on PATH."
+        subprocess.run([npm_exe, "run", "build"], cwd=ROOT_DIR, check=True)
 
     print(f"  No server running on {base_url}; starting temporary Next.js server on port {port}...")
+    popen_kwargs: dict = {
+        "cwd": ROOT_DIR,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+
     proc = subprocess.Popen(
-        [str(next_bin), "start", "-H", host, "-p", str(port)],
-        cwd=ROOT_DIR,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
+        [node_exe, str(next_js), "start", "-H", host, "-p", str(port)],
+        **popen_kwargs,
     )
     deadline = time.time() + 25.0
     while time.time() < deadline:
@@ -254,7 +276,7 @@ def main() -> int:
             check(l30_days == 20, f"Last 30d window instructional days == 20 (got {l30_days})", failures, passes)
 
             # Check imperfect attendance-grade correlation
-            cur.execute(Path(ROOT_DIR / "sql/queries/09_attendance_grade_correlation_by_school.sql").read_text())
+            cur.execute(Path(ROOT_DIR / "sql/queries/09_attendance_grade_correlation_by_school.sql").read_text(encoding="utf-8"))
             corr_rows = cur.fetchall()
             for r in corr_rows:
                 corr_val = float(r[5])
@@ -262,15 +284,15 @@ def main() -> int:
 
             # 2. Verify all 7 hand-checked edge-case sentinels
             print("\n2. Verifying Hand-Checked Edge-Case Sentinels (STU-EDGE-001..007)...")
-            cur.execute(Path(ROOT_DIR / "sql/queries/01_scenario1_attendance_and_declining_grades.sql").read_text())
+            cur.execute(Path(ROOT_DIR / "sql/queries/01_scenario1_attendance_and_declining_grades.sql").read_text(encoding="utf-8"))
             s1_rows = cur.fetchall()
             s1_nums = {r[0] for r in s1_rows}
 
-            cur.execute(Path(ROOT_DIR / "sql/queries/03_scenario3_sept_absences_passing_10th.sql").read_text())
+            cur.execute(Path(ROOT_DIR / "sql/queries/03_scenario3_sept_absences_passing_10th.sql").read_text(encoding="utf-8"))
             s3_rows = cur.fetchall()
             s3_nums = {r[0] for r in s3_rows}
 
-            cur.execute(Path(ROOT_DIR / "sql/queries/07_incomplete_grade_history_audit.sql").read_text())
+            cur.execute(Path(ROOT_DIR / "sql/queries/07_incomplete_grade_history_audit.sql").read_text(encoding="utf-8"))
             inc_nums = {r[0] for r in cur.fetchall()}
 
             cur.execute(
@@ -379,7 +401,7 @@ def main() -> int:
             check(v_s1_nums == s1_nums, f"Scenario 1 SQL == view ({len(s1_nums)} students)", failures, passes)
 
             # Scenario 2 check
-            cur.execute(Path(ROOT_DIR / "sql/queries/02_scenario2_section_grade_distributions_adjusted.sql").read_text())
+            cur.execute(Path(ROOT_DIR / "sql/queries/02_scenario2_section_grade_distributions_adjusted.sql").read_text(encoding="utf-8"))
             s2_rows = cur.fetchall()
             alg2_sql = [r for r in s2_rows if r[0] == "HS-ALG2"]
             alg2_res_by_sec = {r[1]: float(r[8]) for r in alg2_sql}
@@ -518,7 +540,7 @@ def main() -> int:
             before_e1 = cur.fetchone()[0]
 
     proc = subprocess.run(
-        [str(ROOT_DIR / ".venv/bin/python"), str(ROOT_DIR / "python/run_risk_scoring.py")],
+        [sys.executable, str(ROOT_DIR / "python/run_risk_scoring.py")],
         cwd=ROOT_DIR,
         capture_output=True,
         text=True,
