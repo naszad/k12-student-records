@@ -9,7 +9,15 @@
     "start": "next start",
     "lint": "next lint",
     "db:generate": "drizzle-kit generate",
-    "db:setup": "node scripts/setup-db.mjs"
+    "db:setup": "node scripts/setup-db.mjs",
+    "setup": "node scripts/cli.mjs setup",
+    "reset": "node scripts/cli.mjs reset",
+    "verify": "node scripts/cli.mjs verify",
+    "verify:db": "node scripts/cli.mjs verify-db",
+    "seed": "node scripts/cli.mjs seed",
+    "risk": "node scripts/cli.mjs risk",
+    "eval": "node scripts/cli.mjs eval",
+    "capture-sql": "node scripts/cli.mjs capture-sql"
   },
   "dependencies": {
     "lucide-react": "^0.475.0",

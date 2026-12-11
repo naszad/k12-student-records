@@ -13,9 +13,13 @@
 - Node.js 22+ & npm
 - Python 3.12+ (`venv`)
 
-### One-Command Setup & Seed
+### One-Command Setup & Seed (Windows, macOS & Linux)
+Both `make` and `npm run` execute the cross-platform runner (`scripts/cli.mjs`), so Windows users can use either PowerShell / Command Prompt (`npm run setup` or `make setup`) without needing Bash:
+
 ```bash
 make setup
+# or without GNU Make:
+npm run setup
 ```
 This automatically:
 1. Copies `.env.example` to `.env` (if absent).
@@ -33,19 +37,20 @@ npm run dev
 
 ### Reset, Verify & Capture Evidence
 ```bash
-# Full clean wipe + re-seed + re-score
+# Full clean wipe + re-seed + re-score (or: npm run reset)
 make reset
 
 # Run end-to-end verification (51 checks; automatically launches & cleans up a local Next.js server if port 3000 is idle)
+# (or: npm run verify)
 make verify
 
-# Optional: run database & nlq_reader security checks only (without starting Next.js)
+# Optional: run database & nlq_reader security checks only (or: npm run verify:db)
 make verify-db
 
-# Re-generate docs/sql-queries-and-results.md from live DB execution
+# Re-generate docs/sql-queries-and-results.md from live DB execution (or: npm run capture-sql)
 make capture-sql
 
-# Evaluate the early-warning model & post-hoc synthetic diagnostics
+# Evaluate the early-warning model & post-hoc synthetic diagnostics (or: npm run eval)
 make eval
 ```
 
