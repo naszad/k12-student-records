@@ -1,6 +1,6 @@
 # Extensions Evidence: Early-Warning Risk Scoring & Hybrid RAG / Read-Only NL-to-SQL
 
-Both proposed extensions are fully implemented, wired into the live web application (including the persistent Hybrid RAG AI Assistant Sidebar and `/ask` SQL Workbench), and backed by captured execution evidence.
+Both proposed extensions are fully implemented, wired into the live web application (via the persistent Hybrid RAG AI Assistant Sidebar and Analytics views), and backed by captured execution evidence.
 
 ---
 
@@ -80,7 +80,7 @@ Top 5 nearest behavioral neighbors to `STU-EDGE-001` using HNSW `<=>` cosine dis
 
 ## Extension 2: Hybrid RAG AI Assistant Sidebar & Read-Only Plain-English NL-to-SQL (`nlq_reader`)
 
-Extension 2 pairs a **deterministic, guarded Plain-English NL-to-SQL engine** (`/api/nlq` and `/ask`) with a **persistent, page-context-aware Hybrid RAG AI Assistant Sidebar** (`/api/assistant/*`, accessible globally via `Cmd/Ctrl+J`) powered by PostgreSQL 17 `pgvector` HNSW cosine retrieval and weighted `tsvector` full-text search fused via Reciprocal Rank Fusion (RRF).
+Extension 2 pairs a **deterministic, guarded Plain-English NL-to-SQL engine** (`/api/nlq`) with a **persistent, page-context-aware Hybrid RAG AI Assistant Sidebar** (`/api/assistant/*`, accessible globally via `Cmd/Ctrl+J`) powered by PostgreSQL 17 `pgvector` HNSW cosine retrieval and weighted `tsvector` full-text search fused via Reciprocal Rank Fusion (RRF).
 
 ### 2.1 Hybrid RAG Knowledge Corpus (`rag_documents` via `python/build_rag_index.py`)
 Running `make rag-index` / `npm run rag:index` (automatically invoked during `make setup` and `make reset`) builds a **59-document** deterministic knowledge corpus across **6 `doc_type` categories** strictly from observed PostgreSQL tables and locked operational rules (never touching `python/output/latent_eval_truth.json`):
@@ -109,7 +109,7 @@ Running `make rag-index` / `npm run rag:index` (automatically invoked during `ma
   3. **Similar Behavioral Peers (`pgvector`)** cards (`SimilarPeersCard`) with cosine similarity % and `RiskBadge` when analyzing a student.
   4. Collapsible **Retrieved RAG Sources** drawer (`RagSourcesDrawer`) showing `S1..Sn` tags, `doc_type`, `source_ref`, `vec %`, `RRF` score, and snippet.
   5. Collapsible **Executed SQL** disclosure (`SqlDisclosureDrawer`) showing `nlq_reader`, row count, execution ms, interpreted query, applied definitions, and one-click SQL copy.
-  6. Explicit clickable **Action Links** (`/early-warning`, `/sections?courseCode=...`, `/students/...`, `/ask`) — no forced surprise navigation.
+  6. Explicit clickable **Action Links** (`/early-warning`, `/sections?courseCode=...`, `/rosters`, `/students/...`) — no forced surprise navigation.
 - **Multi-Turn PostgreSQL Thread Persistence & Feedback:**
   - `GET / POST / PATCH / DELETE /api/assistant/chats` — list active threads, create thread, inline rename title, soft-delete (`deleted_at`).
   - `GET /api/assistant/chats/[chatId]` — load ordered message history (`assistant_messages`) and saved per-message feedback.

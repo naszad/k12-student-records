@@ -7,7 +7,6 @@ import {
   Building2,
   CalendarCheck,
   ShieldAlert,
-  TerminalSquare,
   Users,
 } from 'lucide-react';
 import { OpenAssistantButton } from '@/components/OverviewQuickAskClient';
@@ -253,13 +252,6 @@ export default async function DashboardPage() {
               autoSend
               newChat
             />
-            <Link
-              href="/ask"
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition-colors hover:bg-gray-50"
-            >
-              <TerminalSquare className="h-3.5 w-3.5 text-gray-500" />
-              <span>SQL Workbench</span>
-            </Link>
           </div>
         </div>
       </section>

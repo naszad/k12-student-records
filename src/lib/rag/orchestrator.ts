@@ -748,12 +748,13 @@ ORDER BY gt.is_declining DESC, gt.latest_score ASC NULLS FIRST, gt.course_code A
         href: '/early-warning',
         description: 'Compare against district early-warning cohort',
       });
+    } else {
+      actionLinks.push({
+        label: 'District Overview',
+        href: '/',
+        description: 'View district KPIs and operational definitions',
+      });
     }
-    actionLinks.push({
-      label: 'Open SQL Workbench',
-      href: '/ask',
-      description: 'Inspect audited nlq_reader queries',
-    });
     callbacks?.onActionLinks?.(actionLinks);
 
     callbacks?.onStatus?.('Synthesizing answer...');
@@ -999,11 +1000,6 @@ async function handlePolicyRoute(params: {
       description: 'View course-level OLS regression & stratified GPA bands',
     });
   }
-  actionLinks.push({
-    label: 'Open SQL Workbench',
-    href: '/ask',
-    description: 'Run audited plain-English queries via nlq_reader',
-  });
   if (actionLinks.length < 2) {
     actionLinks.push({
       label: 'District Overview',
@@ -1382,9 +1378,7 @@ ORDER BY avg_pass_rate_pct ASC, course_code ASC`;
   if (nlqRes.status === 'rejected') {
     const rejectionReason =
       nlqRes.errorMessage ?? 'Query could not be executed safely under read-only guardrails.';
-    const actionLinks: AssistantActionLink[] = [
-      { label: 'Open SQL Workbench', href: '/ask', description: 'View read-only query guardrails & examples' },
-    ];
+    const actionLinks: AssistantActionLink[] = [];
     callbacks?.onActionLinks?.(actionLinks);
     return {
       content: `I blocked that query under Oakridge USD's read-only security guardrails: ${rejectionReason}`,
@@ -1406,12 +1400,10 @@ ORDER BY avg_pass_rate_pct ASC, course_code ASC`;
   }
 
   if (nlqRes.status === 'error') {
-    const actionLinks: AssistantActionLink[] = [
-      { label: 'Open SQL Workbench', href: '/ask', description: 'Inspect SQL error details' },
-    ];
+    const actionLinks: AssistantActionLink[] = [];
     callbacks?.onActionLinks?.(actionLinks);
     return {
-      content: `The read-only database query encountered an error: \`${nlqRes.errorMessage ?? 'Unknown database error'}\`. Please try rephrasing your question or inspect the query in the SQL Workbench.`,
+      content: `The read-only database query encountered an error: \`${nlqRes.errorMessage ?? 'Unknown database error'}\`. Please try rephrasing your question or expand the Executed SQL drawer below to inspect the query.`,
       parts: {
         ragSources,
         sqlExecution: nlqRes.sql
@@ -1544,12 +1536,6 @@ function buildAnalyticalActionLinks(
       description: 'Inspect top matching student profile & peers',
     });
   }
-
-  links.push({
-    label: 'Open SQL Workbench',
-    href: '/ask',
-    description: 'View full query transparency & audit log',
-  });
 
   return links.slice(0, 3);
 }
@@ -1694,7 +1680,7 @@ function buildAnalyticalMarkdown(
     if (rowCount > shown.length) {
       lines.push('');
       lines.push(
-        `*Showing top ${shown.length} of **${rowCount}** matching students — expand the inline data preview below or open the SQL Workbench to view all rows.*`,
+        `*Showing top ${shown.length} of **${rowCount}** matching students — expand the inline data preview below to inspect all rows.*`,
       );
     }
 
@@ -1731,7 +1717,7 @@ function handleConversationalFallback(params: {
   const actionLinks: AssistantActionLink[] = [
     { label: 'Early-Warning Analytics', href: '/early-warning', description: 'View Scenario 1 & ML at-risk students' },
     { label: 'Section Grade Equity', href: '/sections?courseCode=HS-ALG2', description: 'Compare Algebra II OLS residuals' },
-    { label: 'SQL Workbench', href: '/ask', description: 'Run audited read-only SQL queries' },
+    { label: 'Teacher Rosters', href: '/rosters', description: 'Inspect teacher section rosters and marking period grades' },
   ];
   callbacks?.onActionLinks?.(actionLinks);
 
@@ -1799,13 +1785,7 @@ export async function runAssistantTurn(params: {
       errorMessage: rejectionReason,
     });
 
-    const actionLinks: AssistantActionLink[] = [
-      {
-        label: 'Open SQL Workbench',
-        href: '/ask',
-        description: 'Run audited read-only counselor queries',
-      },
-    ];
+    const actionLinks: AssistantActionLink[] = [];
     callbacks?.onActionLinks?.(actionLinks);
 
     return {

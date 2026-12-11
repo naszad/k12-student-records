@@ -30,7 +30,7 @@ npm run dev
 - **Screen:** `http://localhost:3000`
 - **Talking Points:**
   - Introduce the **EntryPoint-inspired 3-column push layout**:
-    - **Left fixed navigation rail (`240px`):** Oakridge USD branding, counselor profile card (`Elena Vance`, High School Counselor), locked **`As-Of: 2025-11-14`** pill (stored in `district_config` and read via `demo_as_of_date()`), Analytics routes (`District Overview`, `Early Warning`, `Section Equity`, `Teacher Rosters`), Counselor Tools (`SQL Workbench` `/ask` + `AI Assistant` toggle), and the live `PostgreSQL 17 · pgvector · nlq_reader` status footer.
+    - **Left fixed navigation rail (`240px`):** Oakridge USD branding, counselor profile card (`Elena Vance`, High School Counselor), locked **`As-Of: 2025-11-14`** pill (stored in `district_config` and read via `demo_as_of_date()`), Analytics routes (`District Overview`, `Early Warning`, `Section Equity`, `Teacher Rosters`), Counselor Tools (`AI Assistant` toggle), and the live `PostgreSQL 17 · pgvector · nlq_reader` status footer.
     - **Center canvas:** Clean light-mode cards with `Geist` typography — 5 district KPIs (Oakridge K-8 Academy = 700 students, Oakridge High School = 800 students; **1,500 students total**, 200 10th graders), Acceptance Scenario 1–3 launcher cards, Schools Summary table, and the **Locked Operational Definitions** panel.
     - **Right collapsible AI Assistant rail (`420px`, `Cmd/Ctrl+J`):** Persistent across every page so counselors can query data and district policies without leaving the current screen.
 
@@ -83,7 +83,7 @@ npm run dev
     > *"Why is this student flagged and who are their most similar peers?"*
   - Show how the assistant combines **Maya Alvarez's** live attendance (`16/20 = 80.0%`), declining courses, additive log-odds risk factors, **MTSS Tier 3 policy guidance** from `Retrieved RAG Sources`, and clickable **Similar Behavioral Peers (`pgvector`)** cards with cosine similarity percentages.
 - **Step C — Security & Audit Check (Optional Live Click):**
-  - Type `"DROP TABLE users;"` in the AI Assistant Sidebar (or in the dedicated **SQL Workbench** at `/ask`) → show it is immediately blocked with the red **Blocked by Read-Only SQL Guard** banner before touching PostgreSQL, while `/ask` displays the `nl_query_logs` audit trail.
+  - Type `"DROP TABLE users;"` in the AI Assistant Sidebar → show it is immediately blocked with the **Request blocked by read-only safety guardrails** alert before touching PostgreSQL, while the attempt is logged in PostgreSQL's `nl_query_logs` audit table.
 
 ---
 

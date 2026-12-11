@@ -557,7 +557,6 @@ def main() -> int:
                     ("/", "Oakridge Unified School District"),
                     ("/early-warning", "Early-Warning Analytics"),
                     ("/sections?courseCode=HS-ALG2", "Section Grade Equity"),
-                    ("/ask", "Counselor Plain-English Query Workbench"),
                     ("/rosters", "Teacher Portal"),
                     ("/students/STU-EDGE-001", "Maya Alvarez"),
                     ("/api/health", '"ok":true'),

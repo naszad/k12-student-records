@@ -44,7 +44,7 @@ make reset
 # Rebuild only the deterministic Hybrid RAG index & embedding model (or: npm run rag:index)
 make rag-index
 
-# Run end-to-end verification (64 checks; automatically launches & cleans up a local Next.js server if port 3000 is idle)
+# Run end-to-end verification (63 checks; automatically launches & cleans up a local Next.js server if port 3000 is idle)
 # (or: npm run verify)
 make verify
 
@@ -62,9 +62,8 @@ make eval
 
 ## UI & Persistent Hybrid RAG Assistant Architecture
 The web application uses a clean light-mode **EntryPoint-inspired 3-column push layout** (`Geist` + `Geist_Mono` typography, Tailwind CSS, Recharts):
-- **Fixed Left Navigation Rail (`240px`, `AppSidebar`):** Oakridge USD header, counselor profile card (`Elena Vance`), locked `As-Of: 2025-11-14` pill, Analytics views (`/` District Overview, `/early-warning` Early Warning, `/sections` Section Equity, `/rosters` Teacher Rosters), Counselor Tools (`/ask` SQL Workbench + live `AI Assistant` toggle), and PostgreSQL/`pgvector`/`nlq_reader` status footer.
+- **Fixed Left Navigation Rail (`240px`, `AppSidebar`):** Oakridge USD header, counselor profile card (`Elena Vance`), locked `As-Of: 2025-11-14` pill, Analytics views (`/` District Overview, `/early-warning` Early Warning, `/sections` Section Equity, `/rosters` Teacher Rosters), Counselor Tools (live `AI Assistant` toggle), and PostgreSQL/`pgvector`/`nlq_reader` status footer.
 - **Collapsible Persistent Right-Rail RAG AI Assistant (`420px`, `AssistantSidebar`, shortcut `Cmd/Ctrl+J`):** Available across every route with live page-context awareness (`Student 360`, `Section Equity`, `Early Warning`, `Teacher Rosters`), SSE streaming (`/api/assistant/chat`), multi-turn PostgreSQL thread persistence & per-message feedback (`assistant_chats`, `assistant_messages`, `assistant_message_feedback`), and inspectable **Result Preview**, **Similar Behavioral Peers (`pgvector`)**, **Retrieved RAG Sources** (`pgvector` HNSW cosine + `tsvector` GIN RRF), and **Executed SQL (`nlq_reader`)** drawers.
-- **Dedicated SQL Workbench (`/ask`):** Direct plain-English NL-to-SQL workbench (`POST /api/nlq`) with sample prompt pills, full SQL inspector, clickable student links, and live `nl_query_logs` audit history.
 
 ---
 
@@ -74,12 +73,12 @@ The web application uses a clean light-mode **EntryPoint-inspired 3-column push 
 |---|---|---|---|
 | **Scenario 1** | Which students have attendance below 85% over the last 30 days and declining grades in at least two courses? | Last 30 calendar days (`2025-10-16`..`2025-11-14`, 20 instructional days), `attendance_rate_30d < 0.85`, and `>= 2` active courses with `(latest - previous) <= -5.00` pts. | `/early-warning` · [`01_scenario1...sql`](sql/queries/01_scenario1_attendance_and_declining_grades.sql) |
 | **Scenario 2** | How do grade distributions differ across sections of the same course after accounting for students' incoming performance? | Course-level OLS (`REGR_SLOPE`/`REGR_INTERCEPT` of latest `numeric_score` on `prior_year_gpa`) + adjusted residual (`raw - expected`) + Low/Medium/High GPA stratification. | `/sections?courseCode=HS-ALG2` · [`02_scenario2...sql`](sql/queries/02_scenario2_section_grade_distributions_adjusted.sql) |
-| **Scenario 3** | Which 10th graders missed more than five days in September but are passing everything? | `grade_level = 10`, `sept_missed_days > 5` (`2025-09-01`..`30`), `>= 1` active course, **0 incomplete courses**, and all latest scores `>= 60.00`. Executed as read-only `nlq_reader`. | **AI Assistant Sidebar (`Cmd/Ctrl+J`)** · `/ask` · [`03_scenario3...sql`](sql/queries/03_scenario3_sept_absences_passing_10th.sql) |
+| **Scenario 3** | Which 10th graders missed more than five days in September but are passing everything? | `grade_level = 10`, `sept_missed_days > 5` (`2025-09-01`..`30`), `>= 1` active course, **0 incomplete courses**, and all latest scores `>= 60.00`. Executed as read-only `nlq_reader`. | **AI Assistant Sidebar (`Cmd/Ctrl+J`)** · [`03_scenario3...sql`](sql/queries/03_scenario3_sept_absences_passing_10th.sql) |
 
 ---
 
 ## Optional External LLM Service for RAG Assistant & NL-to-SQL
-By default, both the **Hybrid RAG AI Assistant Sidebar** (`/api/assistant/chat`) and **`/ask` SQL Workbench** (`/api/nlq`) run **100% locally with zero external API keys**, combining deterministic 64-D TF-IDF+SVD `pgvector` HNSW + `tsvector` GIN RRF retrieval with the built-in compositional NL-to-SQL compiler (`src/lib/nlq/interpreter.ts` + `src/lib/nlq/sql-generator.ts`). To enable optional external LLM SQL translation and narrative synthesis (while preserving identical `sql-guard.ts` validation, `LIMIT 200` bounding, and PostgreSQL `nlq_reader` read-only enforcement), configure `.env`:
+By default, the **Hybrid RAG AI Assistant Sidebar** (`/api/assistant/chat`) and underlying read-only NL-to-SQL API (`/api/nlq`) run **100% locally with zero external API keys**, combining deterministic 64-D TF-IDF+SVD `pgvector` HNSW + `tsvector` GIN RRF retrieval with the built-in compositional NL-to-SQL compiler (`src/lib/nlq/interpreter.ts` + `src/lib/nlq/sql-generator.ts`). To enable optional external LLM SQL translation and narrative synthesis (while preserving identical `sql-guard.ts` validation, `LIMIT 200` bounding, and PostgreSQL `nlq_reader` read-only enforcement), configure `.env`:
 
 ```env
 LLM_PROVIDER=openai          # or: gemini

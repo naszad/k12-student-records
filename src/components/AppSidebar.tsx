@@ -7,7 +7,6 @@ import {
   BarChart3,
   BookOpen,
   Calendar,
-  Database,
   GraduationCap,
   LayoutDashboard,
   MessagesSquare,
@@ -120,25 +119,6 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
             Counselor Tools
           </div>
           <ul className="space-y-1">
-            <li>
-              <Link
-                href="/ask"
-                onClick={onNavigate}
-                className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors ${
-                  isActive('/ask')
-                    ? 'bg-blue-50 font-medium text-blue-700 shadow-[inset_0_0_0_1px_rgba(59,130,246,0.18)]'
-                    : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
-                }`}
-              >
-                <Database
-                  className={`h-4 w-4 shrink-0 ${
-                    isActive('/ask') ? 'text-blue-600' : 'text-gray-500'
-                  }`}
-                />
-                <span className="truncate">SQL Workbench</span>
-              </Link>
-            </li>
-
             <li>
               <button
                 type="button"
