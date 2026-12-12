@@ -1,5 +1,7 @@
 'use client';
 
+import { useLatestRequest } from './useLatestRequest';
+
 import { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
@@ -109,7 +111,7 @@ export function SectionEquityClient({
   const [courseCode, setCourseCode] = useState(initialCourseCode);
   const [sections, setSections] = useState<SectionEquityRow[]>(initialSections);
   const [stratified, setStratified] = useState<SectionStratifiedRow[]>(initialStratified);
-  const [loading, setLoading] = useState(false);
+  const { load, loading, failed } = useLatestRequest();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -118,24 +120,17 @@ export function SectionEquityClient({
 
   async function selectCourse(nextCode: string) {
     setCourseCode(nextCode);
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/sections?courseCode=${encodeURIComponent(nextCode)}`);
-      const data = (await res.json()) as {
-        sections: SectionEquityRow[];
-        stratified: SectionStratifiedRow[];
-      };
-      setSections(data.sections);
-      setStratified(data.stratified);
-    } finally {
-      setLoading(false);
-    }
+    setSections([]);
+    setStratified([]);
+    await load<{ sections: SectionEquityRow[]; stratified: SectionStratifiedRow[] }>(
+      `/api/sections?courseCode=${encodeURIComponent(nextCode)}`,
+      (data) => {
+        setSections(data.sections);
+        setStratified(data.stratified);
+        window.history.replaceState(null, '', `/sections?courseCode=${encodeURIComponent(nextCode)}`);
+      },
+    );
   }
-
-  const selectedCourse = useMemo(
-    () => courses.find((c) => c.courseCode === courseCode),
-    [courses, courseCode],
-  );
 
   const chartData: ChartDatum[] = useMemo(
     () =>
@@ -190,7 +185,12 @@ export function SectionEquityClient({
   }, [stratified]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" aria-busy={loading}>
+      {failed && (
+        <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          Couldn’t load this selection. Change the filters or reload the page to retry.
+        </p>
+      )}
       {/* Page Header */}
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>

@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { adminPool } from '../src/db';
+import { appPool } from '../src/db';
 import { readonlyPool } from '../src/db/readonly';
 import { runAssistantTurn } from '../src/lib/rag/orchestrator';
 import { runNaturalLanguageQuery } from '../src/lib/nlq/executor';
@@ -17,7 +17,7 @@ process.env.LLM_PROVIDER = 'openai';
 process.env.OPENAI_API_KEY = 'test-only';
 process.env.OPENAI_BASE_URL = 'https://openai.invalid/v1';
 process.env.OPENAI_MODEL = 'gpt-6-luna';
-after(async () => { await Promise.all([adminPool.end(), readonlyPool.end()]); });
+after(async () => { await Promise.all([appPool.end(), readonlyPool.end()]); });
 
 function completion(message: object) {
   return Response.json({ choices: [{ message }] });

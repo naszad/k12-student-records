@@ -1,4 +1,4 @@
-import { AssistantPageContext } from '@/lib/rag/types';
+import type { AssistantPageContext } from '@/lib/rag/types';
 import {
   FULL_READONLY_SCHEMA_GUIDE,
   RUN_READONLY_SQL_GEMINI_DECLARATION,
@@ -77,42 +77,10 @@ function chatOptions(model: string, temperature: number, maxTokens?: number) {
   return { temperature, ...(maxTokens ? { max_tokens: maxTokens } : {}) };
 }
 
-function redactSecrets(text: string): string {
-  return text
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, 'sk-***')
-    .replace(/\bAIza[A-Za-z0-9_-]{8,}\b/g, 'AIza***');
-}
-
-async function extractHttpErrorDetail(
-  res: Response,
-  providerName: 'OpenAI' | 'Gemini',
-): Promise<string> {
-  let detail = '';
-  try {
-    const raw = await res.text();
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as {
-          error?: { code?: string; type?: string; message?: string };
-        };
-        const code = parsed.error?.code || parsed.error?.type;
-        const msg = parsed.error?.message;
-        if (code && msg) {
-          detail = ` (${code}): ${msg}`;
-        } else if (msg) {
-          detail = `: ${msg}`;
-        } else {
-          detail = `: ${raw.slice(0, 180)}`;
-        }
-      } catch {
-        detail = `: ${raw.slice(0, 180)}`;
-      }
-    }
-  } catch {
-    // Ignore body read error
-  }
-  const cleanDetail = redactSecrets(detail).replace(/\s+/g, ' ').slice(0, 220);
-  return `${providerName} API returned HTTP ${res.status}${cleanDetail}`;
+async function extractHttpErrorDetail(res: Response, providerName: 'OpenAI' | 'Gemini') {
+  // Do not log provider response bodies or copy them into persistent transcripts.
+  await res.body?.cancel().catch(() => undefined);
+  return `${providerName} API returned HTTP ${res.status}`;
 }
 
 function getOpenAiConfig() {

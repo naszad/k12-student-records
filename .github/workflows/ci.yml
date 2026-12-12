@@ -7,9 +7,13 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -28,7 +32,8 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://k12_admin:k12_admin_pass@localhost:5432/k12_records
-      NLQ_DATABASE_URL: postgresql://nlq_reader:nlq_reader_pass@localhost:5432/k12_records
+      APP_DATABASE_URL: postgresql://k12_app:ci_writer_only@localhost:5432/k12_records
+      NLQ_DATABASE_URL: postgresql://nlq_reader:ci_reader_only@localhost:5432/k12_records
       DEMO_AS_OF_DATE: "2025-11-14"
 
     steps:
@@ -51,6 +56,8 @@ jobs:
       - name: Install dependencies
         run: |
           npm ci
+          npm audit --audit-level=high
+          npm run lint
           python -m pip install --upgrade pip
           pip install -r python/requirements.txt
 
@@ -61,13 +68,16 @@ jobs:
           python python/run_risk_scoring.py
           python python/build_rag_index.py
 
-      - name: Test assistant SQL tool calls against PostgreSQL with simulated OpenAI responses
-        run: npm run test:assistant
+      - name: Check runtime isolation, analytics and assistant tool calls
+        run: npm test
 
       - name: Typecheck & build Next.js production bundle
         run: |
           npx tsc --noEmit
           npm run build
+
+      - name: Verify the protected production server
+        run: node scripts/check-production.mjs
 
       - name: Run deterministic verification suite (offline local mode)
         env:
@@ -76,6 +86,7 @@ jobs:
 
       - name: Verify OpenAI GitHub Secret runtime detection (when configured)
         env:
+          K12_LOCAL_DEMO: '1'
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || 'gpt-4o-mini' }}
         run: |

@@ -4,7 +4,7 @@ services:
     container_name: k12_student_records_db
     restart: unless-stopped
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-k12_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-k12_admin_pass}

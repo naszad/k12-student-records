@@ -906,7 +906,7 @@ def l2_normalize_rows(matrix: np.ndarray) -> np.ndarray:
     return normalized
 
 
-def fit_embeddings_and_export(
+def fit_embeddings(
     docs: list[dict[str, Any]],
 ) -> tuple[np.ndarray, dict[str, Any]]:
     corpus_texts = [f"{d['title']}\n{d['content']}" for d in docs]
@@ -955,12 +955,6 @@ def fit_embeddings_and_export(
         ],
     }
 
-    OUTPUT_MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT_MODEL_PATH.write_text(
-        json.dumps(model_payload, ensure_ascii=False, separators=(",", ":")),
-        encoding="utf-8",
-    )
-
     return doc_embeddings, model_payload
 
 
@@ -991,7 +985,7 @@ def main() -> int:
                 assert len(d["title"]) <= 200, f"title too long: {d['title']}"
                 assert len(d["source_ref"]) <= 160, f"source_ref too long: {d['source_ref']}"
 
-            embeddings, model_payload = fit_embeddings_and_export(docs)
+            embeddings, model_payload = fit_embeddings(docs)
 
             upsert_rows = []
             for idx, doc in enumerate(docs):
@@ -1036,6 +1030,15 @@ def main() -> int:
 
             cur.execute("ANALYZE rag_documents;")
         conn.commit()
+
+    # Publish a complete model only after the corresponding documents commit.
+    OUTPUT_MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    staged = OUTPUT_MODEL_PATH.with_suffix(f".{os.getpid()}.tmp")
+    try:
+        staged.write_text(json.dumps(model_payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        staged.replace(OUTPUT_MODEL_PATH)
+    finally:
+        staged.unlink(missing_ok=True)
 
     by_type: dict[str, int] = {}
     for d in docs:

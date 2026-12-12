@@ -8,10 +8,10 @@ This script walks through the live `k12-student-records` system in **7–9 minut
 Run from the repository root (`/path/to/k12-student-records`):
 
 ```bash
-# Clean wipe & deterministic rebuild from scratch:
+# Use setup for the first run. Reset replaces all demo data and chat history.
 # Docker Postgres 17 + pgvector, Drizzle migrations (0000 + 0001), 1,500-student seed,
 # scikit-learn risk scoring, and 59-doc Hybrid RAG index (python/build_rag_index.py)
-make reset
+make setup
 
 # Verify all 7 edge-case sentinels, Scenario 1-3 parity, nlq_reader isolation, and RAG/Assistant APIs
 # (builds if needed and starts/stops a temporary local Next.js server when port 3000 is idle)

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { type NextRequest, NextResponse } from 'next/server';
 import { getMultiSectionCourses, getSectionEquityData } from '@/lib/queries';
 
 export const dynamic = 'force-dynamic';

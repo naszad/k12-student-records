@@ -21,6 +21,23 @@ async function applySqlFile(client, filePath, label) {
   await client.query(sql);
 }
 
+async function ensureLogin(client, role, connectionString) {
+  const exists = await client.query(
+    'SELECT rolsuper, rolcreaterole, rolcreatedb, rolbypassrls FROM pg_roles WHERE rolname = $1',
+    [role],
+  );
+  if (exists.rowCount) {
+    if (Object.values(exists.rows[0]).some(Boolean)) throw new Error(`Unsafe privileges on ${role}`);
+    return; // Never reset a pre-existing login's password on a migration.
+  }
+  if (!connectionString) throw new Error(`A database URL is required to provision ${role}`);
+  const url = new URL(connectionString);
+  if (url.username !== role || !url.password) throw new Error(`Invalid database URL for ${role}`);
+  await client.query(
+    `CREATE ROLE ${pg.escapeIdentifier(role)} LOGIN PASSWORD ${pg.escapeLiteral(decodeURIComponent(url.password))}`,
+  );
+}
+
 async function applyDrizzleMigrations(client) {
   const drizzleDir = path.join(rootDir, 'drizzle');
   if (!fs.existsSync(drizzleDir)) {
@@ -70,18 +87,26 @@ async function main() {
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
   try {
+    await client.query("SELECT pg_advisory_lock(hashtext('k12-schema-migrations'))");
     await applySqlFile(
       client,
       path.join(rootDir, 'db', 'sql', '001_bootstrap.sql'),
       'db/sql/001_bootstrap.sql',
     );
     await applyDrizzleMigrations(client);
+    await client.query('BEGIN');
+    await ensureLogin(client, 'nlq_reader', process.env.NLQ_DATABASE_URL);
+    await ensureLogin(client, 'k12_app', process.env.APP_DATABASE_URL);
     await applySqlFile(
       client,
       path.join(rootDir, 'db', 'sql', '002_views_and_roles.sql'),
       'db/sql/002_views_and_roles.sql',
     );
+    await client.query('COMMIT');
     console.log('Database schema, views, and roles applied successfully.');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
   } finally {
     await client.end();
   }

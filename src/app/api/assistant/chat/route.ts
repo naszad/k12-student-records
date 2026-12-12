@@ -1,10 +1,11 @@
+import { apiFailure, counselorId, limitQueries, pageContextSchema, readJson, RequestError } from '@/lib/api';
 import crypto from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import { type NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { adminPool } from '@/db';
+import { appPool } from '@/db';
 import { generateChatTitleWithExternalLlm } from '@/lib/nlq/llm-translator';
-import { AssistantHistoryTurn, runAssistantTurn } from '@/lib/rag/orchestrator';
-import {
+import { type AssistantHistoryTurn, runAssistantTurn } from '@/lib/rag/orchestrator';
+import type {
   AssistantMessageDto,
   AssistantMessageParts,
   AssistantPageContext,
@@ -12,19 +13,10 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-const DEFAULT_USER_ID = 'USR-COUN-004';
-
-const PageContextSchema = z.object({
-  pathname: z.string().min(1).max(200),
-  studentNumber: z.string().max(64).optional(),
-  courseCode: z.string().max(64).optional(),
-  schoolId: z.string().max(64).optional(),
-});
-
 const ChatTurnSchema = z.object({
   chatId: z.string().trim().min(1).max(64).optional(),
   message: z.string().trim().min(1).max(1000),
-  pageContext: PageContextSchema.optional(),
+  pageContext: pageContextSchema.optional(),
   stream: z.boolean().optional(),
 });
 
@@ -79,34 +71,33 @@ async function ensureChatAndPersistUserTurn(params: {
   let chatTitle = 'New conversation';
 
   if (requestedChatId) {
-    const existing = await adminPool.query<{ chat_id: string; title: string }>(
+    const existing = await appPool.query<{ chat_id: string; title: string }>(
       `
       SELECT chat_id, title
       FROM assistant_chats
-      WHERE chat_id = $1 AND deleted_at IS NULL
+      WHERE chat_id = $1 AND user_id = $2 AND deleted_at IS NULL
       LIMIT 1
       `,
-      [requestedChatId],
+      [requestedChatId, counselorId],
     );
-    if (existing.rows.length > 0) {
-      chatId = existing.rows[0].chat_id;
-      chatTitle = existing.rows[0].title;
-    }
+    if (!existing.rows.length) throw new RequestError(404, 'Chat not found.');
+    chatId = existing.rows[0].chat_id;
+    chatTitle = existing.rows[0].title;
   }
 
   if (!chatId) {
-    chatId = `CHAT-${crypto.randomUUID().slice(0, 12)}`;
+    chatId = `CHAT-${crypto.randomUUID()}`;
     chatTitle = await resolveSmartTitle(message);
-    await adminPool.query(
+    await appPool.query(
       `
       INSERT INTO assistant_chats (chat_id, title, user_id, page_context)
       VALUES ($1, $2, $3, $4::jsonb)
       `,
-      [chatId, chatTitle, DEFAULT_USER_ID, JSON.stringify(pageContext)],
+      [chatId, chatTitle, counselorId, JSON.stringify(pageContext)],
     );
   } else if (chatTitle === 'New conversation') {
     chatTitle = await resolveSmartTitle(message);
-    await adminPool.query(
+    await appPool.query(
       `
       UPDATE assistant_chats
       SET title = $1, page_context = $2::jsonb, updated_at = NOW()
@@ -115,7 +106,7 @@ async function ensureChatAndPersistUserTurn(params: {
       [chatTitle, JSON.stringify(pageContext), chatId],
     );
   } else {
-    await adminPool.query(
+    await appPool.query(
       `
       UPDATE assistant_chats
       SET page_context = $1::jsonb, updated_at = NOW()
@@ -126,7 +117,7 @@ async function ensureChatAndPersistUserTurn(params: {
   }
 
   // Load recent history before inserting current user message
-  const histRes = await adminPool.query<{
+  const histRes = await appPool.query<{
     role: 'user' | 'assistant';
     content: string;
     parts: AssistantMessageParts | null;
@@ -151,9 +142,9 @@ async function ensureChatAndPersistUserTurn(params: {
     parts: r.parts ?? {},
   }));
 
-  const userMessageId = `MSG-${crypto.randomUUID().slice(0, 12)}`;
+  const userMessageId = `MSG-${crypto.randomUUID()}`;
   const userParts: AssistantMessageParts = { pageContext };
-  const userInsert = await adminPool.query<{ created_at: Date }>(
+  const userInsert = await appPool.query<{ created_at: Date }>(
     `
     INSERT INTO assistant_messages (message_id, chat_id, role, content, parts, metadata)
     VALUES ($1, $2, 'user', $3, $4::jsonb, '{}'::jsonb)
@@ -182,8 +173,8 @@ async function persistAssistantMessage(params: {
   parts: AssistantMessageParts;
   metadata: Record<string, unknown>;
 }): Promise<AssistantMessageDto> {
-  const messageId = `MSG-${crypto.randomUUID().slice(0, 12)}`;
-  const res = await adminPool.query<{ created_at: Date }>(
+  const messageId = `MSG-${crypto.randomUUID()}`;
+  const res = await appPool.query<{ created_at: Date }>(
     `
     INSERT INTO assistant_messages (message_id, chat_id, role, content, parts, metadata)
     VALUES ($1, $2, 'assistant', $3, $4::jsonb, $5::jsonb)
@@ -198,7 +189,7 @@ async function persistAssistantMessage(params: {
     ],
   );
 
-  await adminPool.query(
+  await appPool.query(
     `UPDATE assistant_chats SET updated_at = NOW() WHERE chat_id = $1`,
     [params.chatId],
   );
@@ -217,7 +208,7 @@ async function persistAssistantMessage(params: {
 
 export async function POST(req: NextRequest) {
   try {
-    const json = await req.json().catch(() => null);
+    const json = await readJson(req);
     const parsed = ChatTurnSchema.safeParse(json);
     if (!parsed.success) {
       return NextResponse.json(
@@ -226,6 +217,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const limited = limitQueries();
+    if (limited) return limited;
     const { chatId: requestedChatId, message, stream: streamPref } = parsed.data;
     const pageContext: AssistantPageContext = parsed.data.pageContext ?? { pathname: '/' };
 
@@ -266,10 +259,12 @@ export async function POST(req: NextRequest) {
 
     // Server-Sent Events (text/event-stream) response
     const encoder = new TextEncoder();
+    let disconnected = false;
     const sseStream = new ReadableStream<Uint8Array>({
+      cancel() { disconnected = true; },
       async start(controller) {
         const sendEvent = (payload: Record<string, unknown>) => {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+          if (!disconnected) controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
         };
 
         try {
@@ -325,11 +320,11 @@ export async function POST(req: NextRequest) {
             userMessage,
             message: assistantMessage,
           });
-        } catch (err) {
-          const errMsg = err instanceof Error ? err.message : 'Unexpected assistant error.';
+        } catch {
+          const errMsg = 'Unable to complete this assistant request.';
           sendEvent({ type: 'error', error: errMsg, message: errMsg });
         } finally {
-          controller.close();
+          if (!disconnected) controller.close();
         }
       },
     });
@@ -344,9 +339,6 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Unexpected server error.' },
-      { status: 500 },
-    );
+    return apiFailure(err, 'Unexpected server error.');
   }
 }

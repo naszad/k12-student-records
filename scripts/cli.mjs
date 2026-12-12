@@ -165,7 +165,7 @@ async function main() {
       break;
     case 'seed':
       ensureEnvFile();
-      runPythonScript(path.join('python', 'seed.py'), ['--reset', '--seed', '333']);
+      runPythonScript(path.join('python', 'seed.py'), ['--seed', '333']);
       break;
     case 'risk':
       ensureEnvFile();
@@ -181,18 +181,20 @@ async function main() {
       break;
     case 'setup':
       ensureEnvFile();
-      runNpm(['install']);
+      runNpm(['ci']);
       ensureVenvAndDeps();
       runCommand('docker', ['compose', 'up', '-d', 'db']);
       await waitForDb();
       runCommand(process.execPath, [path.join('scripts', 'setup-db.mjs')]);
-      runPythonScript(path.join('python', 'seed.py'), ['--reset', '--seed', '333']);
+      runPythonScript(path.join('python', 'seed.py'), ['--seed', '333']);
       runPythonScript(path.join('python', 'run_risk_scoring.py'));
       runPythonScript(path.join('python', 'build_rag_index.py'));
       break;
     case 'reset':
       ensureEnvFile();
-      runCommand('docker', ['compose', 'down', '-v']);
+      if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(loadEnvMap().DATABASE_URL).hostname)) {
+        throw new Error('Reset is restricted to a local demo database.');
+      }
       runCommand('docker', ['compose', 'up', '-d', 'db']);
       await waitForDb();
       runCommand(process.execPath, [path.join('scripts', 'setup-db.mjs')]);

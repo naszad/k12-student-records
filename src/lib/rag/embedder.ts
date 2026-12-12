@@ -93,13 +93,13 @@ export function embedQueryText(text: string): number[] | null {
 
   for (let i = 0; i < tokens.length; i++) {
     const uni = tokens[i];
-    if (Object.prototype.hasOwnProperty.call(vocab, uni)) {
+    if (Object.hasOwn(vocab, uni)) {
       const idx = vocab[uni];
       counts.set(idx, (counts.get(idx) ?? 0) + 1);
     }
     if (i + 1 < tokens.length) {
       const bi = `${uni} ${tokens[i + 1]}`;
-      if (Object.prototype.hasOwnProperty.call(vocab, bi)) {
+      if (Object.hasOwn(vocab, bi)) {
         const idx = vocab[bi];
         counts.set(idx, (counts.get(idx) ?? 0) + 1);
       }

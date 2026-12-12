@@ -1,4 +1,4 @@
-import { adminPool } from '@/db';
+import { readonlyPool } from '@/db/readonly';
 
 export interface DashboardSummary {
   asOfDate: string;
@@ -32,7 +32,7 @@ export interface DashboardSummary {
 
 export async function getDashboardSummary(): Promise<DashboardSummary> {
   const [kpiRes, schoolRes, runRes, s3Res] = await Promise.all([
-    adminPool.query(`
+    readonlyPool.query(`
       WITH att AS MATERIALIZED (
         SELECT student_id, school_id, attendance_rate_30d, attendance_rate_ytd, sept_missed_days
         FROM v_student_attendance_summary
@@ -54,7 +54,7 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
         (SELECT COUNT(*)::int FROM s1) AS s1_count,
         (SELECT COUNT(*)::int FROM lr WHERE is_flagged = TRUE) AS ml_flagged_count
     `),
-    adminPool.query(`
+    readonlyPool.query(`
       WITH att AS MATERIALIZED (
         SELECT student_id, school_id, attendance_rate_30d, attendance_rate_ytd
         FROM v_student_attendance_summary
@@ -83,13 +83,13 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
       GROUP BY o.org_id, o.name, o.school_level
       ORDER BY o.school_level DESC
     `),
-    adminPool.query(`
+    readonlyPool.query(`
       SELECT run_id, model_version, cv_roc_auc::float, cv_pr_auc::float
       FROM risk_model_runs
       ORDER BY created_at DESC
       LIMIT 1
     `),
-    adminPool.query(`
+    readonlyPool.query(`
       WITH gs AS (
         SELECT
           student_id,
@@ -201,7 +201,7 @@ export async function getEarlyWarningData(params: {
       : 'lr.risk_score DESC, att.attendance_rate_30d ASC, att.student_number ASC';
 
   const [rowsRes, countRes] = await Promise.all([
-    adminPool.query(
+    readonlyPool.query(
       `
       WITH att AS MATERIALIZED (
         SELECT
@@ -269,11 +269,10 @@ export async function getEarlyWarningData(params: {
       LEFT JOIN factors f ON f.assessment_id = lr.assessment_id
       WHERE ${filters.join(' AND ')}
       ORDER BY ${orderSql}
-      LIMIT 250
       `,
       vals,
     ),
-    adminPool.query(`
+    readonlyPool.query(`
       SELECT
         (SELECT COUNT(*)::int FROM v_scenario1_at_risk_students) AS scenario1,
         (SELECT COUNT(*)::int FROM v_latest_student_risk WHERE is_flagged = TRUE) AS ml_flagged
@@ -312,7 +311,7 @@ export async function getEarlyWarningData(params: {
 export async function getMultiSectionCourses(): Promise<
   Array<{ courseCode: string; title: string; sectionCount: number }>
 > {
-  const res = await adminPool.query(`
+  const res = await readonlyPool.query(`
     SELECT c.course_code, c.title, COUNT(s.section_id)::int AS section_count
     FROM courses c
     JOIN sections s ON s.course_id = c.course_id
@@ -364,7 +363,7 @@ export async function getSectionEquityData(courseCode: string): Promise<{
   stratified: SectionStratifiedRow[];
 }> {
   const [secRes, stratRes] = await Promise.all([
-    adminPool.query(
+    readonlyPool.query(
       `
       SELECT
         course_code,
@@ -389,7 +388,7 @@ export async function getSectionEquityData(courseCode: string): Promise<{
       `,
       [courseCode],
     ),
-    adminPool.query(
+    readonlyPool.query(
       `
       SELECT
         gt.section_code,
@@ -458,7 +457,7 @@ export async function getTeachersList(): Promise<
     sectionCount: number;
   }>
 > {
-  const res = await adminPool.query(`
+  const res = await readonlyPool.query(`
     SELECT
       u.user_id,
       (u.given_name || ' ' || u.family_name) AS teacher_name,
@@ -507,7 +506,7 @@ export interface TeacherSectionRoster {
 }
 
 export async function getTeacherRosterData(teacherId: string): Promise<TeacherSectionRoster[]> {
-  const secRes = await adminPool.query(
+  const secRes = await readonlyPool.query(
     `
     SELECT
       s.section_id,
@@ -532,7 +531,7 @@ export async function getTeacherRosterData(teacherId: string): Promise<TeacherSe
   if (secRes.rows.length === 0) return [];
 
   const sectionIds = secRes.rows.map((r) => r.section_id);
-  const stuRes = await adminPool.query(
+  const stuRes = await readonlyPool.query(
     `
     WITH snap_pivot AS (
       SELECT
@@ -599,7 +598,7 @@ export async function getTeacherRosterData(teacherId: string): Promise<TeacherSe
 }
 
 export async function getStudentProfileData(idOrNumber: string) {
-  const baseRes = await adminPool.query(
+  const baseRes = await readonlyPool.query(
     `
     SELECT
       att.*,
@@ -620,7 +619,7 @@ export async function getStudentProfileData(idOrNumber: string) {
   const studentId: string = student.student_id;
 
   const [enrRes, riskRes, peersRes] = await Promise.all([
-    adminPool.query(
+    readonlyPool.query(
       `
       WITH snap_pivot AS (
         SELECT
@@ -668,7 +667,7 @@ export async function getStudentProfileData(idOrNumber: string) {
       `,
       [studentId],
     ),
-    adminPool.query(
+    readonlyPool.query(
       `
       SELECT
         lr.assessment_id,
@@ -695,7 +694,7 @@ export async function getStudentProfileData(idOrNumber: string) {
       `,
       [studentId],
     ),
-    adminPool.query(
+    readonlyPool.query(
       `
       WITH anchor AS (
         SELECT student_id, behavior_embedding

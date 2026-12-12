@@ -8,6 +8,8 @@
 
 ## Quick Start (Clean Checkout)
 
+Use this setup for the local synthetic course demo. See the [deployment guide](docs/deployment.md) for the production login, restricted database roles, existing checkout migration and release checks.
+
 ### Prerequisites
 - Docker & Docker Compose (`pgvector/pgvector:pg17`)
 - Node.js 22+ & npm
@@ -23,10 +25,10 @@ npm run setup
 ```
 This automatically:
 1. Copies `.env.example` to `.env` (if absent).
-2. Installs Node.js dependencies (`npm install`) and Python dependencies into `.venv` (`python/requirements.txt`).
+2. Installs locked Node.js dependencies (`npm ci`) and pinned Python dependencies into `.venv` (`python/requirements.txt`).
 3. Boots PostgreSQL 17 + `pgvector` on port `5432` via `docker compose up -d db`.
 4. Applies `db/sql/001_bootstrap.sql`, Drizzle migrations (`drizzle/0000_busy_quasar.sql` and `drizzle/0001_rag_and_assistant.sql`), and `db/sql/002_views_and_roles.sql` (views, helper functions, partial unique indexes, 6-D behavioral & 64-D RAG HNSW vector indexes, `tsvector` GIN index, and restricted `nlq_reader` role).
-5. Deterministically seeds 1,500 students, 243 sections, 7,852 enrollments, 83,961 attendance records, and 22,774 grade snapshots (`python/seed.py --reset --seed 333`).
+5. Seeds an empty database with 1,500 students, 243 sections, 7,852 enrollments, 83,961 attendance records, and 22,774 grade snapshots (seed 333). Existing users cause the seed step to skip. Setup still refreshes the risk model and search index.
 6. Runs the longitudinal early-warning scoring job (`python/run_risk_scoring.py`) and writes 6-D `pgvector` behavioral embeddings and additive factor explanations.
 7. Builds the deterministic Hybrid RAG knowledge index (`python/build_rag_index.py`), upserting 59 documents across 6 categories into `rag_documents` (`pgvector(64)` HNSW + weighted `tsvector` GIN) and exporting `python/output/rag_embedding_model.json`.
 
@@ -38,11 +40,16 @@ npm run dev
 
 ### Reset, RAG Index, Verify & Capture Evidence
 ```bash
-# Full clean wipe + migrations + re-seed + re-score + RAG index rebuild (or: npm run reset)
+# Destructive local reset. Replaces demo records, chats and audit logs. Keeps the Docker volume.
 make reset
 
 # Rebuild only the deterministic Hybrid RAG index & embedding model (or: npm run rag:index)
 make rag-index
+
+# Use a disposable demo database. Verification adds chat and audit rows and refreshes scores.
+npm run lint
+npm run typecheck
+npm test
 
 # Run end-to-end verification (64 checks; automatically launches & cleans up a local Next.js server if port 3000 is idle)
 # (or: npm run verify)

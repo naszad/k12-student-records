@@ -1,29 +1,17 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
+import { runtimePool } from './runtime';
 import * as schema from './schema';
 
 const globalForDb = globalThis as unknown as {
-  adminPool?: Pool;
+  appPool?: Pool;
 };
 
-function createAdminPool(): Pool {
-  const pool = new Pool({
-    connectionString:
-      process.env.DATABASE_URL ??
-      'postgresql://k12_admin:k12_admin_pass@localhost:5432/k12_records',
-    max: 10,
-  });
-  pool.on('error', (err) => {
-    console.warn('Admin PostgreSQL pool idle client error (will reconnect):', err.message);
-  });
-  return pool;
-}
-
-export const adminPool = globalForDb.adminPool ?? createAdminPool();
+export const appPool = globalForDb.appPool ?? runtimePool('k12_app', process.env.APP_DATABASE_URL);
 
 if (process.env.NODE_ENV !== 'production') {
-  globalForDb.adminPool = adminPool;
+  globalForDb.appPool = appPool;
 }
 
-export const db = drizzle(adminPool, { schema });
+export const db = drizzle(appPool, { schema });
 export * from './schema';

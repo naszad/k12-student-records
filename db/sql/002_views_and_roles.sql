@@ -391,16 +391,16 @@ JOIN student_profiles sp ON sp.student_id = sra.student_id
 JOIN users u ON u.user_id = sp.student_id
 JOIN orgs o ON o.org_id = u.org_id;
 
--- 4. Restricted Read-Only Role for Natural-Language Queries
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nlq_reader') THEN
-    CREATE ROLE nlq_reader WITH LOGIN PASSWORD 'nlq_reader_pass';
-  ELSE
-    ALTER ROLE nlq_reader WITH LOGIN PASSWORD 'nlq_reader_pass';
-  END IF;
-END
-$$;
+-- 4. Login roles are provisioned once by setup-db.mjs, before these grants.
+CREATE INDEX IF NOT EXISTS idx_assistant_chats_recent
+  ON assistant_chats (user_id, updated_at DESC, created_at DESC) WHERE deleted_at IS NULL;
+
+-- The application writer can persist conversations and append audit records only.
+GRANT USAGE ON SCHEMA public TO k12_app;
+GRANT SELECT, INSERT, UPDATE ON assistant_chats, assistant_message_feedback TO k12_app;
+GRANT SELECT, INSERT ON assistant_messages TO k12_app;
+GRANT INSERT ON nl_query_logs TO k12_app;
+GRANT USAGE ON SEQUENCE nl_query_logs_query_log_id_seq TO k12_app;
 
 ALTER ROLE nlq_reader SET default_transaction_read_only = on;
 ALTER ROLE nlq_reader SET statement_timeout = '5000ms';

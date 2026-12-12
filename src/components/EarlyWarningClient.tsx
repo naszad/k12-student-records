@@ -1,5 +1,7 @@
 'use client';
 
+import { useLatestRequest } from './useLatestRequest';
+
 import { Fragment, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -36,7 +38,7 @@ export function EarlyWarningClient({ initialMode, initialRows, counts }: Props) 
   const [gradeLevel, setGradeLevel] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [rows, setRows] = useState<EarlyWarningRow[]>(initialRows);
-  const [loading, setLoading] = useState(false);
+  const { load, loading, failed } = useLatestRequest();
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   async function fetchFiltered(
@@ -44,20 +46,10 @@ export function EarlyWarningClient({ initialMode, initialRows, counts }: Props) 
     nextSchool: string,
     nextGrade: string,
   ) {
-    setLoading(true);
-    try {
-      const qs = new URLSearchParams({
-        mode: nextMode,
-        schoolId: nextSchool,
-        gradeLevel: nextGrade,
-      });
-      const res = await fetch(`/api/early-warning?${qs.toString()}`);
-      const data = (await res.json()) as { rows: EarlyWarningRow[] };
-      setRows(data.rows);
-      setExpandedId(null);
-    } finally {
-      setLoading(false);
-    }
+    const qs = new URLSearchParams({ mode: nextMode, schoolId: nextSchool, gradeLevel: nextGrade });
+    setRows([]);
+    setExpandedId(null);
+    await load<{ rows: EarlyWarningRow[] }>(`/api/early-warning?${qs}`, (data) => setRows(data.rows));
   }
 
   const visibleRows = useMemo(() => {
@@ -85,7 +77,12 @@ export function EarlyWarningClient({ initialMode, initialRows, counts }: Props) 
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" aria-busy={loading}>
+      {failed && (
+        <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          Couldn’t load this selection. Change the filters or reload the page to retry.
+        </p>
+      )}
       {/* Page Header */}
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>

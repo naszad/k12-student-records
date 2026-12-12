@@ -1,4 +1,3 @@
-import React from 'react';
 import { X } from 'lucide-react';
 
 const AVATAR_PALETTE: Array<{ bg: string; text: string; border: string }> = [
@@ -112,15 +111,15 @@ export function GradeLetter({
     return <span className="text-gray-400">—</span>;
   }
 
-  const display = normalized || `${score!.toFixed(1)}%`;
+  const display = normalized || `${score?.toFixed(1)}%`;
   const colorClass = normalized
     ? (GRADE_COLOR_MAP[normalized] ??
       'bg-gray-100 text-gray-700 border-gray-200')
-    : colorForScore(score!);
+    : colorForScore(score ?? 0);
 
   const title =
     normalized && hasScore
-      ? `${normalized} (${score!.toFixed(1)}%)`
+      ? `${normalized} (${score?.toFixed(1)}%)`
       : normalized || undefined;
 
   return (

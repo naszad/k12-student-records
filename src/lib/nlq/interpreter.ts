@@ -1,4 +1,4 @@
-import { ComparisonOp, InterpretedIntent, TimeWindow } from './types';
+import type { ComparisonOp, InterpretedIntent, TimeWindow } from './types';
 
 const NUMBER_WORDS: Record<string, number> = {
   zero: 0,
