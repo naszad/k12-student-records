@@ -69,8 +69,12 @@ function cleanEnvValue(raw?: string): string {
   return trimmed;
 }
 
-function supportsCustomTemperature(model: string): boolean {
-  return !/^(?:o[134]|gpt-5)/i.test(model.trim());
+// Keep all Chat Completions requests (including tool continuations) compatible
+// with the configured model. GPT-6 requires reasoning disabled for functions.
+function chatOptions(model: string, temperature: number, maxTokens?: number) {
+  if (/^gpt-6\b/i.test(model)) return { reasoning_effort: 'none' };
+  if (/^(?:o[134]|gpt-5)/i.test(model)) return {};
+  return { temperature, ...(maxTokens ? { max_tokens: maxTokens } : {}) };
 }
 
 function redactSecrets(text: string): string {
@@ -194,7 +198,7 @@ function formatHistoryTurns(
       const priorSql = h.parts?.sqlExecution?.sql;
       if (h.role === 'assistant' && priorSql) {
         const sqlExec = h.parts?.sqlExecution;
-        text += `\n[Prior SQL executed (${sqlExec?.rowCount ?? 0} rows): ${priorSql.slice(0, 500)}]`;
+        text += `\n[Prior SQL executed (${sqlExec?.rowCount ?? 0} rows): ${priorSql.slice(0, 4000)}]`;
       }
       return {
         role: h.role,
@@ -274,7 +278,7 @@ Counselor Question: ${question}`;
       },
       body: JSON.stringify({
         model,
-        ...(supportsCustomTemperature(model) ? { temperature: 0 } : {}),
+        ...chatOptions(model, 0),
         response_format: { type: 'json_object' },
         messages: [
           {
@@ -359,6 +363,7 @@ export async function runAgenticSqlAssistantWithExternalLlm(params: {
   ragContext?: string;
   history?: TranslatorHistoryTurn[];
   executeSqlTool: (input: AgenticSqlToolInput) => Promise<AgenticSqlToolOutput>;
+  requireSql?: boolean;
   onStatus?: (stage: string) => void;
   maxToolCalls?: number;
 }): Promise<AgenticAssistantResult | null> {
@@ -389,7 +394,7 @@ CRITICAL OPERATING GUIDELINES:
    - Be concise, well-structured in Markdown, and helpful for a school counselor/administrator.
    - Cite live database facts as [SQL] and knowledge chunks as [S1], [S2], etc.
    - Format any student mentioned alongside a student_number as a clickable link: [Full Name](/students/<student_number>).
-   - If the user asked for rows shown in the inline preview table, summarize key findings and top items clearly (no need to dump 200 raw rows in prose).`;
+   - The UI previews at most 25 rows per query. Summarize key findings and top items. Never claim the full list is visible or equate a capped rowCount with the total. Use total_matches or a separate count for totals.`;
 
   const userTurnContent = [
     `Counselor Question: ${message}`,
@@ -436,12 +441,12 @@ CRITICAL OPERATING GUIDELINES:
         },
         body: JSON.stringify({
           model,
-          ...(supportsCustomTemperature(model) ? { temperature: 0.1 } : {}),
+          ...chatOptions(model, 0.1),
           messages,
           ...(allowTools
             ? {
                 tools: [RUN_READONLY_SQL_OPENAI_TOOL],
-                tool_choice: 'auto',
+                tool_choice: params.requireSql && toolCallsUsed === 0 ? 'required' : 'auto',
               }
             : {}),
         }),
@@ -557,7 +562,7 @@ CRITICAL OPERATING GUIDELINES:
       },
       body: JSON.stringify({
         model,
-        ...(supportsCustomTemperature(model) ? { temperature: 0.1 } : {}),
+        ...chatOptions(model, 0.1),
         messages,
       }),
     });
@@ -611,6 +616,9 @@ CRITICAL OPERATING GUIDELINES:
                       functionDeclarations: [RUN_READONLY_SQL_GEMINI_DECLARATION],
                     },
                   ],
+                  ...(params.requireSql && toolCallsUsed === 0
+                    ? { toolConfig: { functionCallingConfig: { mode: 'ANY' } } }
+                    : {}),
                 }
               : {}),
             generationConfig: { temperature: 0.1 },
@@ -787,7 +795,7 @@ export async function synthesizeNarrativeWithExternalLlm(
       },
       body: JSON.stringify({
         model,
-        ...(supportsCustomTemperature(model) ? { temperature: 0.2 } : {}),
+        ...chatOptions(model, 0.2),
         messages: [
           { role: 'system', content: systemPrompt },
           ...recentHistory,
@@ -864,9 +872,7 @@ export async function generateChatTitleWithExternalLlm(
         },
         body: JSON.stringify({
           model,
-          ...(supportsCustomTemperature(model)
-            ? { temperature: 0.2, max_tokens: 24 }
-            : {}),
+          ...chatOptions(model, 0.2, 24),
           messages: [
             { role: 'system', content: instruction },
             { role: 'user', content: trimmed },

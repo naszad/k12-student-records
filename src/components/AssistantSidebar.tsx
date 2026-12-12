@@ -357,7 +357,7 @@ function RagSourcesDrawer({ sources }: { sources: RagSourceItem[] }) {
   );
 }
 
-function SqlDisclosureDrawer({
+function SqlResults({
   sqlExecution,
   sqlExecutions,
 }: {
@@ -382,8 +382,6 @@ function SqlDisclosureDrawer({
   const activeQuery = queries[safeIdx] ?? sqlExecution;
   if (!activeQuery?.sql) return null;
 
-  const totalMs = queries.reduce((sum, q) => sum + (q.executionMs || 0), 0);
-
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(activeQuery.sql);
@@ -396,10 +394,11 @@ function SqlDisclosureDrawer({
 
   return (
     <div className="mt-2">
+      <InlineResultTable key={safeIdx} sqlExecution={activeQuery} />
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="flex w-full items-center justify-between rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-left text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50"
+        className="mt-2 flex w-full items-center justify-between rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-left text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50"
       >
         <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
           <Terminal className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
@@ -408,7 +407,7 @@ function SqlDisclosureDrawer({
             <span className="font-mono text-[11px] text-emerald-700">
               {activeQuery.dbRole || 'nlq_reader'}
             </span>{' '}
-            · {sqlExecution.rowCount} rows · {queries.length > 1 ? totalMs : activeQuery.executionMs}ms
+            · {activeQuery.rowCount} rows · {activeQuery.executionMs}ms
           </span>
         </span>
         <ChevronDown
@@ -1500,14 +1499,12 @@ export function AssistantSidebar() {
                           </div>
                         ) : null}
 
-                        {/* Compact Inline Result Table Preview */}
-                        {parts.sqlExecution &&
-                          parts.sqlExecution.previewRows &&
-                          parts.sqlExecution.previewRows.length > 0 && (
-                            <InlineResultTable
-                              sqlExecution={parts.sqlExecution}
-                            />
-                          )}
+                        {parts.sqlExecution?.sql && (
+                          <SqlResults
+                            sqlExecution={parts.sqlExecution}
+                            sqlExecutions={parts.sqlExecutions}
+                          />
+                        )}
 
                         {/* Behaviorally Similar Peers Strip */}
                         {parts.similarStudents &&
@@ -1520,14 +1517,6 @@ export function AssistantSidebar() {
                         {/* Collapsible Retrieved RAG Sources */}
                         {parts.ragSources && parts.ragSources.length > 0 && (
                           <RagSourcesDrawer sources={parts.ragSources} />
-                        )}
-
-                        {/* Collapsible Executed SQL Transparency Block */}
-                        {parts.sqlExecution && parts.sqlExecution.sql && (
-                          <SqlDisclosureDrawer
-                            sqlExecution={parts.sqlExecution}
-                            sqlExecutions={parts.sqlExecutions}
-                          />
                         )}
 
                         {/* Explicit Clickable Navigation Pills */}

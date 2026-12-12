@@ -88,6 +88,16 @@ Whenever **`OPENAI_API_KEY`** is present in the runtime environment, OpenAI (`gp
 
 ---
 
+## Verifying AI-generated queries
+
+Open **AI Assistant** and ask “List students with higher grades in English than in math.” Follow up with “Of those, how many are in grade 10 with a prior-year GPA under 3.2?” Expand **Executed SQL** to see the statement, its source and the database role. Select a query to see its own preview when the assistant runs several.
+
+The provider badge shows configuration. The SQL panel shows which translator actually ran. Look for `openai` and `nlq_reader` on a custom OpenAI query. The built-in compiler appears as `local-semantic` for offline queries, fallback and the exact Scenario 1 and 3 prompts. Each SQL result is capped at 200 rows, with up to 25 in the preview. Use an aggregate count for a full total.
+
+Run `npm run test:assistant` after database setup to check tool calling, SQL correction and read-only execution against PostgreSQL. These tests simulate OpenAI responses and need no API key.
+
+---
+
 ## Project Deliverables & Documentation Index
 - **[`docs/overview.md`](docs/overview.md)** — Project overview, OneRoster 1.2 design rationale, synthetic latent-factor data model, school calendar, locked operational definitions, Hybrid RAG architecture, and 3-column UI layout.
 - **[`docs/erd.md`](docs/erd.md)** — Full Mermaid Entity-Relationship Diagram (20 tables: 16 core 3NF + 4 RAG/assistant tables), cardinality/M:N resolution explanation, table dictionary, and `nlq_reader` privilege matrix.

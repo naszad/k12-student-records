@@ -13,6 +13,7 @@
     "setup": "node scripts/cli.mjs setup",
     "reset": "node scripts/cli.mjs reset",
     "verify": "node scripts/cli.mjs verify",
+    "test:assistant": "tsx --test tests/assistant-sql.test.ts",
     "verify:db": "node scripts/cli.mjs verify-db",
     "seed": "node scripts/cli.mjs seed",
     "risk": "node scripts/cli.mjs risk",

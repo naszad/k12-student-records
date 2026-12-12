@@ -22,12 +22,14 @@ Every object listed below is SELECT-readable by nlq_reader.
   previous_period_id TEXT, previous_score NUMERIC(5,2), score_delta NUMERIC(5,2),
   is_declining BOOLEAN, is_passing BOOLEAN, is_incomplete BOOLEAN, missing_assignments INT
 )
+   -- One row per active student enrollment. Join v_student_attendance_summary USING (student_id) for student_number, student_name and grade_level.
 3) v_scenario1_at_risk_students(
   student_id TEXT, student_number TEXT, student_name TEXT, school_id TEXT, school_name TEXT,
   grade_level SMALLINT, attended_days_30d INT, instructional_days_30d INT, missed_days_30d INT,
   attendance_rate_30d NUMERIC, active_courses INT, declining_courses INT, failing_courses INT,
   incomplete_courses INT, mean_current_score NUMERIC, declining_course_details TEXT
 )
+   -- Already filtered to <85% attendance AND at least two declining courses. Never use this view for general grade, attendance or ML risk questions.
 4) v_scenario2_section_grade_equity(
   course_id TEXT, course_code TEXT, course_title TEXT, section_id TEXT, section_code TEXT,
   school_id TEXT, school_name TEXT, period_number SMALLINT, teacher_name TEXT,
@@ -76,8 +78,13 @@ NEVER reference: nl_query_logs, assistant_chats, assistant_messages, assistant_m
 - Because queries are wrapped in SELECT * FROM (<your_sql>) AS _nlq_bounded LIMIT N, NEVER emit duplicate column names across JOINs; explicitly alias columns (and avoid SELECT * across joins).
 - When returning student rows, include att.student_number and att.student_name (or sp.student_number and (u.given_name || ' ' || u.family_name) AS student_name) so the UI can link to Student 360 pages.
 - Use ILIKE for case-insensitive matching on names, titles, subjects, departments, or notes.
+- Subject values are English, Mathematics (math), Science, Social Studies, World Languages, Fine Arts, Technology and Physical Education. For current subject comparisons, average non-null latest_score per student and subject in v_active_enrollment_grade_trends, requiring scores in both subjects.
+- For lists that may exceed 200 rows, include COUNT(*) OVER () AS total_matches in the final SELECT after filtering and grouping. The returned row count alone is limited and may understate the total.
 - "Passing everything" (strict): >=1 active student enrollment, 0 incomplete active enrollments (COUNT(latest_score) = COUNT(*)), and MIN(latest_score) >= 60.00.
 - "Declining course": active enrollment with >=2 grading snapshots where is_declining = TRUE (score_delta <= -5.00 pts).
+- "Incomplete grades": use v_active_enrollment_grade_trends WHERE is_incomplete. These active enrollments have no grade_snapshots rows, so an inner join to grade_snapshots would exclude them.
+- "Failing": latest_score < 60 in v_active_enrollment_grade_trends. Count distinct students when reporting student totals.
+- "Counselor caseloads": one row per counselor, counting assigned students via student_profiles.counselor_id = users.user_id. Join orgs on orgs.org_id = users.org_id for the counselor's school. Never cross join schools.
 - For nearest-neighbor behavioral similarity, use pgvector cosine distance (<=>) on v_latest_student_risk.behavior_embedding (order by embedding <=> anchor ASC, exclude the anchor student).
 `;
 

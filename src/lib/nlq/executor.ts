@@ -1,6 +1,6 @@
 import { adminPool } from '@/db';
 import { readonlyPool } from '@/db/readonly';
-import { interpretNaturalQuestion, isCanonicalAcceptanceScenario } from './interpreter';
+import { interpretNaturalQuestion, isCanonicalAcceptanceScenario, isUnsafeQuestion } from './interpreter';
 import { getConfiguredLlmProvider, translateWithExternalLlm } from './llm-translator';
 import { extractDirectReadOnlySql, MAX_NLQ_ROWS, validateAndBoundSql } from './sql-guard';
 import { generateSqlFromIntent } from './sql-generator';
@@ -60,7 +60,10 @@ export async function runNaturalLanguageQuery(
 
   const configuredLlm = getConfiguredLlmProvider();
   const isCanonical = isCanonicalAcceptanceScenario(question);
-  const useLlm = Boolean(!directSql && configuredLlm && !options?.preferLocal && !isCanonical);
+  // Reject unsafe prompts locally before a provider can translate a refusal into a SELECT.
+  const useLlm = Boolean(
+    !directSql && configuredLlm && !options?.preferLocal && !isCanonical && !isUnsafeQuestion(question),
+  );
 
   if (useLlm) {
     try {
