@@ -61,6 +61,9 @@ jobs:
           python python/run_risk_scoring.py
           python python/build_rag_index.py
 
+      - name: Test assistant SQL tool calls against PostgreSQL with simulated OpenAI responses
+        run: npm run test:assistant
+
       - name: Typecheck & build Next.js production bundle
         run: |
           npx tsc --noEmit

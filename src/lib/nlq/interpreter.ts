@@ -201,6 +201,10 @@ export function isCanonicalAcceptanceScenario(rawQuestion: string): boolean {
   return Boolean(isScenario3);
 }
 
+export function isUnsafeQuestion(question: string): boolean {
+  return UNSAFE_QUESTION_PATTERNS.some((pattern) => pattern.test(question));
+}
+
 export function interpretNaturalQuestion(rawQuestion: string): InterpretResult {
   const q = rawQuestion.trim();
   const qLower = q.toLowerCase();
@@ -212,14 +216,12 @@ export function interpretNaturalQuestion(rawQuestion: string): InterpretResult {
     };
   }
 
-  for (const pat of UNSAFE_QUESTION_PATTERNS) {
-    if (pat.test(q)) {
-      return {
-        ok: false,
-        rejectionReason:
-          'Refused: the natural-language query interface is strictly read-only and does not execute modifications, DDL, or system-catalog probes.',
-      };
-    }
+  if (isUnsafeQuestion(q)) {
+    return {
+      ok: false,
+      rejectionReason:
+        'Refused: the natural-language query interface is strictly read-only and does not execute modifications, DDL, or system-catalog probes.',
+    };
   }
 
   // 1. Section distribution comparison intent (Scenario 2)

@@ -2143,6 +2143,7 @@ async function handleDirectSqlRoute(params: {
 
 async function handleAgenticLlmRoute(params: {
   message: string;
+  requireSql: boolean;
   resolvedStudentNumber: string | null;
   pageContext?: AssistantPageContext;
   history?: AssistantHistoryTurn[];
@@ -2178,6 +2179,7 @@ async function handleAgenticLlmRoute(params: {
 
   const agenticResult = await runAgenticSqlAssistantWithExternalLlm({
     message: promptMessage,
+    requireSql: params.requireSql,
     pageContext,
     ragContext: buildRagPromptContext(chunks),
     history,
@@ -2205,7 +2207,7 @@ async function handleAgenticLlmRoute(params: {
         previewRows: nlqRes.rows.slice(0, PREVIEW_ROW_LIMIT),
       };
 
-      if (nlqRes.status !== 'rejected') {
+      if (nlqRes.status === 'success') {
         executedSqlList.push(sqlExec);
         callbacks?.onSqlResult?.(sqlExec);
         callbacks?.onSqlExecutions?.([...executedSqlList]);
@@ -2228,7 +2230,7 @@ async function handleAgenticLlmRoute(params: {
     },
   });
 
-  if (!agenticResult) return null;
+  if (!agenticResult || (params.requireSql && rawOutputs.length === 0)) return null;
 
   const succeededOutputs = rawOutputs.filter((q) => q.status === 'success');
   const rejectedOutputs = rawOutputs.filter((q) => q.status === 'rejected');
@@ -2264,34 +2266,10 @@ async function handleAgenticLlmRoute(params: {
     };
   }
 
-  let primarySql: AssistantSqlExecution | null = null;
-  let lastSuccessOut: AgenticSqlToolOutput | null = null;
-  for (let i = rawOutputs.length - 1; i >= 0; i--) {
-    if (rawOutputs[i].status === 'success') {
-      lastSuccessOut = rawOutputs[i];
-      break;
-    }
-  }
-  if (lastSuccessOut) {
-    primarySql = {
-      interpretedQuestion: lastSuccessOut.interpretedQuestion,
-      appliedDefinitions: lastSuccessOut.appliedDefinitions,
-      sql: lastSuccessOut.sql,
-      rowCount: lastSuccessOut.rowCount,
-      executionMs: lastSuccessOut.executionMs,
-      dbRole: 'nlq_reader',
-      translatorMode: agenticResult.provider,
-      columns: lastSuccessOut.columns,
-      previewRows: lastSuccessOut.rows.slice(0, PREVIEW_ROW_LIMIT),
-    };
-  } else if (executedSqlList.length > 0) {
-    primarySql = executedSqlList[executedSqlList.length - 1];
-  }
-
-  if (primarySql) {
-    callbacks?.onSqlResult?.(primarySql);
-    callbacks?.onSqlExecutions?.(executedSqlList);
-  }
+  // A failed statement is recorded in the audit log, never as an empty result.
+  if (rawOutputs.length && !succeededOutputs.length) return null;
+  const lastSuccessOut = succeededOutputs.at(-1);
+  const primarySql = executedSqlList.at(-1) ?? null;
 
   const actionLinks = lastSuccessOut
     ? buildActionLinksFromColumnsAndRows(lastSuccessOut.columns, lastSuccessOut.rows)
@@ -2414,7 +2392,9 @@ export async function runAssistantTurn(params: {
     /\b(how\s+many|count|list|show|top|highest|lowest|average|mean|roc[\s-]*auc|pr[\s-]*auc|rank|factors?\s+by|which\s+students|who\s+|tardies|minutes\s+late|dropped|open\s+seats|pass\s*rate|gpa)\b/i.test(
       message,
     );
-  if (!COHORT_ANALYTICAL_PATTERN.test(message) && POLICY_DEFINITION_PATTERN.test(message) && !asksForLiveData) {
+  const cohortQuestion = COHORT_ANALYTICAL_PATTERN.test(message);
+  const policyQuestion = POLICY_DEFINITION_PATTERN.test(message);
+  if (!cohortQuestion && policyQuestion && !asksForLiveData) {
     return handlePolicyRoute({
       message,
       pageContext,
@@ -2429,9 +2409,13 @@ export async function runAssistantTurn(params: {
   // 3D. Agentic Custom SQL Assistant (OpenAI / Gemini tool-calling loop with full 16-table + 5-view schema)
   let llmFailureNotice: string | undefined;
   if (getConfiguredLlmProvider() && !isCanonicalAcceptanceScenario(message)) {
+    const namesData =
+      /\b(students?|graders?|teachers?|classes|schools?|courses?|sections?|attendance|grades?|enrollments?|counselors?|tardies|absences?|gpa|scores?)\b/i.test(message);
+    const followsQuery = Boolean(history?.at(-1)?.parts?.sqlExecution);
     try {
       const agentic = await handleAgenticLlmRoute({
         message,
+        requireSql: cohortQuestion || (asksForLiveData && !policyQuestion && (namesData || followsQuery)),
         resolvedStudentNumber: targetStudentNumber,
         pageContext,
         history,
