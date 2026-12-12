@@ -404,6 +404,84 @@ export function interpretNaturalQuestion(rawQuestion: string): InterpretResult {
     };
   }
 
+  // Extract distinct academic subjects in order of appearance
+  const subjectHits: Array<{ subject: string; index: number }> = [];
+  for (const alias of SUBJECT_ALIASES) {
+    const m = alias.pattern.exec(q);
+    if (m && !subjectHits.some((h) => h.subject === alias.subject)) {
+      subjectHits.push({ subject: alias.subject, index: m.index });
+    }
+  }
+  subjectHits.sort((a, b) => a.index - b.index);
+
+  // 10b. Cross-subject student grade comparison (e.g., "students with higher grades in english than in math")
+  if (
+    subjectHits.length >= 2 &&
+    /\b(higher|better|greater|above|exceed\w*|outperform\w*|lower|worse|below|less)\b/i.test(q) &&
+    /\b(than|compared\s+to|vs\.?|versus)\b/i.test(q)
+  ) {
+    const isLower =
+      /\b(lower|worse|below|less)\b/i.test(q) &&
+      !/\b(higher|better|greater|above|exceed\w*|outperform\w*)\b/i.test(q);
+    const hasEqual = /\bor\s+equal\b|\bat\s+least\b/i.test(q);
+    const op: '>' | '<' | '>=' | '<=' = isLower
+      ? hasEqual
+        ? '<='
+        : '<'
+      : hasEqual
+        ? '>='
+        : '>';
+    const school = extractSchoolFilter(qLower);
+    const gradeLevels = extractGradeLevels(qLower);
+    return {
+      ok: true,
+      intent: {
+        type: 'subject_comparison',
+        ...school,
+        ...(gradeLevels ? { gradeLevels } : {}),
+        subjectComparison: {
+          subjectA: subjectHits[0].subject,
+          subjectB: subjectHits[1].subject,
+          op,
+        },
+        limit: extractTopLimit(qLower, 200),
+      },
+    };
+  }
+
+  // 10c. Single-subject student numeric score filter (e.g., "10th graders scoring above 90 in math")
+  if (subjectHits.length === 1 && !/\b(courses?|catalog|sections?\s+of)\b/i.test(q)) {
+    const scoreFilterMatch =
+      qLower.match(
+        /\b(?:scor(?:e|ing|ed)|grades?|averages?|getting|earned?|with)\b[\s\S]{0,25}?\b(above|over|greater than|more than|at least|below|under|less than|fewer than|at most|>=|<=|>|<)\s*(\d{1,3}(?:\.\d+)?)(?!\s*%)/i,
+      ) ??
+      qLower.match(
+        /\b(above|over|greater than|more than|at least|below|under|less than|at most|>=|<=|>|<)\s*(\d{1,3}(?:\.\d+)?)(?!\s*%)\s+(?:in|for)\s+(?:math|mathematics|english|science|history|social\s*studies|world\s*languages?|spanish|french|fine\s*arts?|art|music|technology|pe|physical\s*education)\b/i,
+      );
+    if (scoreFilterMatch) {
+      const opPhrase = scoreFilterMatch[1];
+      const val = Number(scoreFilterMatch[2]);
+      if (Number.isFinite(val) && val >= 0 && val <= 100) {
+        const school = extractSchoolFilter(qLower);
+        const gradeLevels = extractGradeLevels(qLower);
+        return {
+          ok: true,
+          intent: {
+            type: 'subject_score_filter',
+            ...school,
+            ...(gradeLevels ? { gradeLevels } : {}),
+            subjectScoreFilter: {
+              subject: subjectHits[0].subject,
+              op: parseOp(opPhrase),
+              score: val,
+            },
+            limit: extractTopLimit(qLower, 200),
+          },
+        };
+      }
+    }
+  }
+
   // 11. Course catalog & course performance summary
   if (
     /\b(courses?|subjects?|catalog)\b/i.test(q) &&

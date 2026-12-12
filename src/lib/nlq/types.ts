@@ -10,7 +10,9 @@ export type NlqIntentType =
   | 'dropped_enrollments'
   | 'tardy_leaders'
   | 'gpa_ranking'
-  | 'risk_model_summary';
+  | 'risk_model_summary'
+  | 'subject_comparison'
+  | 'subject_score_filter';
 
 export type ComparisonOp = '>' | '>=' | '<' | '<=' | '=';
 
@@ -52,6 +54,16 @@ export interface InterpretedIntent {
   };
   courseCode?: string;
   subjectFilter?: string;
+  subjectComparison?: {
+    subjectA: string;
+    subjectB: string;
+    op: '>' | '<' | '>=' | '<=';
+  };
+  subjectScoreFilter?: {
+    subject: string;
+    op: ComparisonOp;
+    score: number;
+  };
   departmentFilter?: string;
   periodNumber?: number;
   sortDirection?: 'asc' | 'desc';

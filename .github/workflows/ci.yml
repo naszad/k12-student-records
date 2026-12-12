@@ -72,11 +72,14 @@ jobs:
         run: python python/verify_all.py
 
       - name: Verify OpenAI GitHub Secret runtime detection (when configured)
-        if: ${{ secrets.OPENAI_API_KEY != '' }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || 'gpt-4o-mini' }}
         run: |
+          if [ -z "${OPENAI_API_KEY:-}" ]; then
+            echo "OPENAI_API_KEY secret is not configured; skipping OpenAI check."
+            exit 0
+          fi
           node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3005 > /tmp/next-openai.log 2>&1 &
           NEXT_PID=$!
           trap "kill $NEXT_PID 2>/dev/null || true" EXIT
