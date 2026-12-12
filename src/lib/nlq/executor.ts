@@ -1,10 +1,10 @@
-import { adminPool } from '@/db';
-import { readonlyPool } from '@/db/readonly';
+import { appPool } from '@/db';
+import { executeReadOnly } from '@/db/readonly';
 import { interpretNaturalQuestion, isCanonicalAcceptanceScenario, isUnsafeQuestion } from './interpreter';
 import { getConfiguredLlmProvider, translateWithExternalLlm } from './llm-translator';
 import { extractDirectReadOnlySql, MAX_NLQ_ROWS, validateAndBoundSql } from './sql-guard';
 import { generateSqlFromIntent } from './sql-generator';
-import { InterpretedIntent, NLQResponse } from './types';
+import type { InterpretedIntent, NLQResponse } from './types';
 
 async function recordAuditLog(entry: {
   question: string;
@@ -17,7 +17,7 @@ async function recordAuditLog(entry: {
   errorMessage?: string;
 }): Promise<void> {
   try {
-    await adminPool.query(
+    await appPool.query(
       `INSERT INTO nl_query_logs (
         asked_by, natural_question, interpreted_intent, generated_sql,
         translator_mode, execution_ms, row_count, status, error_message
@@ -144,7 +144,7 @@ export async function runNaturalLanguageQuery(
     appliedDefinitions = plan.appliedDefinitions;
   }
 
-  let guard = validateAndBoundSql(rawSql, intent?.limit ?? MAX_NLQ_ROWS);
+  const guard = validateAndBoundSql(rawSql, intent?.limit ?? MAX_NLQ_ROWS);
   if (!guard.ok || !guard.boundedSql || !guard.cleanSql) {
     const ms = Date.now() - start;
     const errMsg = guard.reason ?? 'Generated SQL failed safety guard validation.';
@@ -177,32 +177,14 @@ export async function runNaturalLanguageQuery(
     };
   }
 
-  // Execute strictly under nlq_reader inside an explicit READ ONLY transaction
-  const runReadOnly = async (boundedSql: string) => {
-    const client = await readonlyPool.connect();
-    try {
-      await client.query('BEGIN TRANSACTION READ ONLY');
-      await client.query("SET LOCAL statement_timeout = '5000ms'");
-      await client.query("SET LOCAL lock_timeout = '1000ms'");
-      const result = await client.query(boundedSql);
-      await client.query('COMMIT');
-      return result;
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      throw err;
-    } finally {
-      client.release();
-    }
-  };
-
   let activeCleanSql: string = guard.cleanSql;
   let activeBoundedSql: string = guard.boundedSql;
   let activeLimitApplied: number = guard.limitApplied;
 
   try {
-    let result;
+    let result: Awaited<ReturnType<typeof executeReadOnly>>;
     try {
-      result = await runReadOnly(activeBoundedSql);
+      result = await executeReadOnly(activeBoundedSql);
     } catch (firstErr) {
       // Self-correct once on Postgres execution error if SQL came from external LLM
       if (useLlm && (translatorMode === 'openai' || translatorMode === 'gemini')) {
@@ -220,7 +202,7 @@ export async function runNaturalLanguageQuery(
             interpretedQuestion = retry.interpretedQuestion;
             appliedDefinitions = retry.appliedDefinitions;
             translatorMode = retry.provider;
-            result = await runReadOnly(activeBoundedSql);
+            result = await executeReadOnly(activeBoundedSql);
           } else {
             throw firstErr;
           }

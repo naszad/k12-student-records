@@ -1,5 +1,7 @@
 'use client';
 
+import { useLatestRequest } from './useLatestRequest';
+
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { BookOpen, Search, Users, X } from 'lucide-react';
@@ -48,24 +50,16 @@ export function RostersClient({
   const [teacherId, setTeacherId] = useState(initialTeacherId);
   const [sections, setSections] = useState<TeacherSectionRoster[]>(initialSections);
   const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(false);
+  const { load, loading, failed } = useLatestRequest();
 
   async function selectTeacher(nextId: string) {
     setTeacherId(nextId);
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/rosters?teacherId=${encodeURIComponent(nextId)}`);
-      const data = (await res.json()) as { sections: TeacherSectionRoster[] };
-      setSections(data.sections);
-    } finally {
-      setLoading(false);
-    }
+    setSections([]);
+    await load<{ sections: TeacherSectionRoster[] }>(
+      `/api/rosters?teacherId=${encodeURIComponent(nextId)}`,
+      (data) => setSections(data.sections),
+    );
   }
-
-  const selectedTeacher = useMemo(
-    () => teachers.find((t) => t.userId === teacherId),
-    [teachers, teacherId],
-  );
 
   const summaryStats = useMemo(() => {
     let totalEnrollments = 0;
@@ -109,7 +103,12 @@ export function RostersClient({
   }, [sections, searchQuery]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" aria-busy={loading}>
+      {failed && (
+        <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          Couldn’t load this selection. Change the filters or reload the page to retry.
+        </p>
+      )}
       {/* Page Header */}
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -127,11 +126,11 @@ export function RostersClient({
       <section className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-200 bg-gray-50 px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-3">
-            <label className="text-xs font-semibold uppercase tracking-wider text-gray-600">
+            <label htmlFor="roster-teacher" className="text-xs font-semibold uppercase tracking-wider text-gray-600">
               Teacher
             </label>
             <select
-              aria-label="Select teacher"
+              id="roster-teacher"
               value={teacherId}
               onChange={(e) => void selectTeacher(e.target.value)}
               className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"

@@ -1,6 +1,7 @@
 'use client';
 
-import React, {
+import type React from 'react';
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -190,6 +191,7 @@ function InlineResultTable({
           <tbody className="divide-y divide-gray-100">
             {visibleRows.map((row, rowIdx) => (
               <tr
+                // biome-ignore lint/suspicious/noArrayIndexKey: immutable SQL rows can be identical and never reorder.
                 key={rowIdx}
                 className={
                   rowIdx % 2 === 0
@@ -313,7 +315,7 @@ function RagSourcesDrawer({ sources }: { sources: RagSourceItem[] }) {
         <div className="mt-1.5 space-y-1.5">
           {sources.map((src, idx) => (
             <div
-              key={`${src.docId}-${idx}`}
+              key={src.docId}
               className="rounded-md border border-gray-200 bg-white p-2.5 text-xs"
             >
               <div className="flex items-start justify-between gap-2">
@@ -423,7 +425,8 @@ function SqlResults({
             <div className="flex flex-wrap items-center gap-1 border-b border-gray-100 pb-2">
               {queries.map((q, idx) => (
                 <button
-                  key={`${idx}-${q.executionMs}`}
+                  // biome-ignore lint/suspicious/noArrayIndexKey: immutable execution sequence can repeat SQL.
+                  key={idx}
                   type="button"
                   onClick={() => {
                     setActiveIdx(idx);
@@ -455,9 +458,9 @@ function SqlResults({
           {activeQuery.appliedDefinitions &&
             activeQuery.appliedDefinitions.length > 0 && (
               <div className="flex flex-wrap gap-1">
-                {activeQuery.appliedDefinitions.map((def, i) => (
+                {Array.from(new Set(activeQuery.appliedDefinitions)).map((def) => (
                   <span
-                    key={i}
+                    key={def}
                     className="rounded-full border border-blue-100 bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700"
                   >
                     {def}
@@ -504,9 +507,9 @@ function ActionLinksRow({ links }: { links: AssistantActionLink[] }) {
 
   return (
     <div className="mt-2.5 flex flex-wrap gap-1.5">
-      {links.map((link, idx) => (
+      {links.map((link) => (
         <Link
-          key={`${link.href}-${idx}`}
+          key={link.href}
           href={link.href}
           title={link.description}
           className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 shadow-sm transition-colors hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-700"
@@ -535,6 +538,7 @@ export function AssistantSidebar() {
     externalConfigured: false,
   });
   const [currentChatId, setCurrentChatId] = useState<string | null>(null);
+  const [chatError, setChatError] = useState('');
   const [messages, setMessages] = useState<AssistantMessageDto[]>([]);
   const [input, setInput] = useState('');
   const [isLoadingChats, setIsLoadingChats] = useState(false);
@@ -552,6 +556,10 @@ export function AssistantSidebar() {
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (isEditingTitle) titleRef.current?.focus();
+  }, [isEditingTitle]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const initializedRef = useRef(false);
   const streamingRef = useRef(false);
@@ -685,7 +693,12 @@ export function AssistantSidebar() {
     const init = async () => {
       const chats = await loadChatList();
       if (typeof window === 'undefined') return;
-      const savedChatId = window.localStorage.getItem(CURRENT_CHAT_STORAGE_KEY);
+      let savedChatId: string | null;
+      try {
+        savedChatId = window.localStorage.getItem(CURRENT_CHAT_STORAGE_KEY);
+      } catch {
+        return;
+      }
       if (savedChatId && chats.some((c) => c.chatId === savedChatId)) {
         await loadThread(savedChatId);
       }
@@ -735,7 +748,7 @@ export function AssistantSidebar() {
     if (messages.length > 0 && !showJumpToBottom) {
       scrollToBottom(false);
     }
-  }, [messages, isStreaming, showJumpToBottom, scrollToBottom]);
+  }, [messages, showJumpToBottom, scrollToBottom]);
 
   // Focus composer when opening
   useEffect(() => {
@@ -787,7 +800,8 @@ export function AssistantSidebar() {
         `/api/assistant/chats?chatId=${encodeURIComponent(chatId)}`,
         { method: 'DELETE' }
       );
-      if (!res.ok) return;
+      if (!res.ok) throw new Error();
+      setChatError('');
       const updated = await loadChatList();
       if (chatId === currentChatId) {
         if (updated.length > 0) {
@@ -799,7 +813,7 @@ export function AssistantSidebar() {
         }
       }
     } catch {
-      // Ignore transient failure
+      setChatError('Could not delete the conversation. Please retry.');
     }
   };
 
@@ -830,9 +844,11 @@ export function AssistantSidebar() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chatId: currentChatId, title: trimmed }),
       });
-      if (res.ok) {
-        await loadChatList();
-      }
+      if (!res.ok) throw new Error();
+      setChatError('');
+      await loadChatList();
+    } catch {
+      setChatError('Could not rename the conversation. Please retry.');
     } finally {
       setIsEditingTitle(false);
       setEditingTitle('');
@@ -844,13 +860,8 @@ export function AssistantSidebar() {
     sentiment: 'positive' | 'neutral' | 'negative'
   ) => {
     if (!currentChatId || messageId.startsWith('tmp-')) return;
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.messageId === messageId ? { ...m, feedback: sentiment } : m
-      )
-    );
     try {
-      await fetch(
+      const res = await fetch(
         `/api/assistant/chats/${encodeURIComponent(
           currentChatId
         )}/messages/${encodeURIComponent(messageId)}/feedback`,
@@ -860,8 +871,15 @@ export function AssistantSidebar() {
           body: JSON.stringify({ sentiment }),
         }
       );
+      if (!res.ok) throw new Error();
+      setChatError('');
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.messageId === messageId ? { ...m, feedback: sentiment } : m
+        )
+      );
     } catch {
-      // Keep optimistic state silently
+      setChatError('Could not save feedback. Please retry.');
     }
   };
 
@@ -870,6 +888,7 @@ export function AssistantSidebar() {
       const trimmed = rawText.trim();
       if (!trimmed || streamingRef.current) return;
 
+      setChatError('');
       streamingRef.current = true;
       setIsStreaming(true);
       setStreamStatus('Retrieving pgvector knowledge...');
@@ -983,6 +1002,7 @@ export function AssistantSidebar() {
         // SSE Streaming parser
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
+        let completed = false;
         let buffer = '';
         let resolvedChatId: string | null = activeChatId;
 
@@ -1085,6 +1105,7 @@ export function AssistantSidebar() {
               }));
             }
           } else if (evType === 'done') {
+            completed = true;
             const finalAssistant = (ev.message ??
               ev.assistantMessage) as AssistantMessageDto | undefined;
             const finalUser = ev.userMessage as AssistantMessageDto | undefined;
@@ -1114,6 +1135,7 @@ export function AssistantSidebar() {
             }
             setStreamStatus(null);
           } else if (evType === 'error') {
+            completed = true;
             const errText =
               (typeof ev.error === 'string' && ev.error) ||
               (typeof ev.message === 'string' && ev.message) ||
@@ -1141,10 +1163,12 @@ export function AssistantSidebar() {
           }
         }
 
+        buffer += decoder.decode();
         if (buffer.trim()) {
           processEventBlock(buffer);
         }
 
+        if (!completed) throw new Error('The response was interrupted. Reopen the chat or try again.');
         await loadChatList();
       } catch (err) {
         const message =
@@ -1216,7 +1240,8 @@ export function AssistantSidebar() {
                     cancelEditingTitle();
                   }
                 }}
-                autoFocus
+                ref={titleRef}
+                maxLength={120}
                 placeholder="Conversation title"
                 className="min-w-0 flex-1 rounded-md border border-blue-400 bg-white px-2 py-1 text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
               />
@@ -1464,27 +1489,13 @@ export function AssistantSidebar() {
                             <ReactMarkdown
                               remarkPlugins={[remarkGfm]}
                               components={{
+                                img: () => null,
                                 a: ({ href, children }) => {
-                                  const targetHref = href || '#';
-                                  if (targetHref.startsWith('/')) {
-                                    return (
-                                      <Link
-                                        href={targetHref}
-                                        className="font-medium text-blue-600 hover:text-blue-700 hover:underline"
-                                      >
-                                        {children}
-                                      </Link>
-                                    );
-                                  }
+                                  if (!href || !/^\/(?![/\\])/.test(href)) return children;
                                   return (
-                                    <a
-                                      href={targetHref}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="font-medium text-blue-600 hover:underline"
-                                    >
+                                    <Link href={href} className="font-medium text-blue-600 hover:underline">
                                       {children}
-                                    </a>
+                                    </Link>
                                   );
                                 },
                               }}
@@ -1654,8 +1665,11 @@ export function AssistantSidebar() {
         onSubmit={handleFormSubmit}
         className="shrink-0 border-t border-gray-200 bg-white p-3"
       >
+        {chatError && <p role="alert" className="mb-2 text-xs text-red-700">{chatError}</p>}
         <div className="flex items-end gap-2">
           <textarea
+            maxLength={1000}
+            aria-label="Ask the assistant"
             ref={textareaRef}
             rows={1}
             value={input}

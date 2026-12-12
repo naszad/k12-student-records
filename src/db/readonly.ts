@@ -1,28 +1,31 @@
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
+import { runtimePool } from './runtime';
 
 const globalForReadonly = globalThis as unknown as {
   readonlyPool?: Pool;
 };
 
-function createReadonlyPool(): Pool {
-  const pool = new Pool({
-    connectionString:
-      process.env.NLQ_DATABASE_URL ??
-      'postgresql://nlq_reader:nlq_reader_pass@localhost:5432/k12_records',
-    max: 8,
-  });
-  pool.on('error', (err) => {
-    console.warn('Read-only PostgreSQL pool idle client error (will reconnect):', err.message);
-  });
-  return pool;
-}
-
-/**
- * Restricted PostgreSQL connection pool authenticating as the read-only
- * `nlq_reader` role (default_transaction_read_only = on, statement_timeout = 5000ms).
- */
-export const readonlyPool = globalForReadonly.readonlyPool ?? createReadonlyPool();
+export const readonlyPool = globalForReadonly.readonlyPool ?? runtimePool('nlq_reader', process.env.NLQ_DATABASE_URL);
 
 if (process.env.NODE_ENV !== 'production') {
   globalForReadonly.readonlyPool = readonlyPool;
+}
+
+/** Execute a validated, row-bounded query in the same transaction for both NLQ entry points. */
+export async function executeReadOnly(sql: string) {
+  const client = await readonlyPool.connect();
+  let discard = false;
+  try {
+    await client.query('BEGIN READ ONLY');
+    await client.query("SET LOCAL statement_timeout = '5000ms'");
+    await client.query("SET LOCAL lock_timeout = '1000ms'");
+    const result = await client.query(sql);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => { discard = true; });
+    throw error;
+  } finally {
+    client.release(discard);
+  }
 }

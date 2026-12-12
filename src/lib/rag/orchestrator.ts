@@ -1,10 +1,10 @@
-import { adminPool } from '@/db';
-import { readonlyPool } from '@/db/readonly';
+import { appPool } from '@/db';
+import { executeReadOnly, readonlyPool } from '@/db/readonly';
 import { runNaturalLanguageQuery } from '@/lib/nlq/executor';
 import { interpretNaturalQuestion, isCanonicalAcceptanceScenario } from '@/lib/nlq/interpreter';
 import {
-  AgenticSqlToolInput,
-  AgenticSqlToolOutput,
+  type AgenticSqlToolInput,
+  type AgenticSqlToolOutput,
   getConfiguredLlmProvider,
   runAgenticSqlAssistantWithExternalLlm,
   synthesizeNarrativeWithExternalLlm,
@@ -12,9 +12,9 @@ import {
 } from '@/lib/nlq/llm-translator';
 import { generateSqlFromIntent } from '@/lib/nlq/sql-generator';
 import { extractDirectReadOnlySql, MAX_NLQ_ROWS, validateAndBoundSql } from '@/lib/nlq/sql-guard';
-import { NLQResponse } from '@/lib/nlq/types';
-import { RetrievedKnowledgeChunk, retrieveKnowledgeFull } from './retriever';
-import {
+import type { NLQResponse } from '@/lib/nlq/types';
+import { type RetrievedKnowledgeChunk, retrieveKnowledgeFull } from './retriever';
+import type {
   AssistantActionLink,
   AssistantMessageParts,
   AssistantPageContext,
@@ -265,7 +265,7 @@ async function recordAssistantSqlAudit(entry: {
   errorMessage?: string;
 }): Promise<void> {
   try {
-    await adminPool.query(
+    await appPool.query(
       `INSERT INTO nl_query_logs (
         asked_by, natural_question, interpreted_intent, generated_sql,
         translator_mode, execution_ms, row_count, status, error_message
@@ -467,6 +467,7 @@ async function handleStudentRoute(params: {
 
   const sqlStart = Date.now();
   const client = await readonlyPool.connect();
+  let released = false;
   try {
     await client.query('BEGIN TRANSACTION READ ONLY');
     await client.query("SET LOCAL statement_timeout = '5000ms'");
@@ -664,6 +665,8 @@ async function handleStudentRoute(params: {
     );
 
     await client.query('COMMIT');
+    client.release();
+    released = true;
     const sqlMs = Date.now() - sqlStart;
 
     const similarStudents: AssistantSimilarStudent[] = peersRes.rows.map((p) => ({
@@ -835,10 +838,10 @@ ORDER BY gt.is_declining DESC, gt.latest_score ASC NULLS FIRST, gt.course_code A
       },
     };
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => undefined);
+    if (!released) await client.query('ROLLBACK').catch(() => undefined);
     throw err;
   } finally {
-    client.release();
+    if (!released) client.release();
   }
 }
 
@@ -1201,14 +1204,8 @@ async function executeGuardedSql(params: {
     };
   }
 
-  const client = await readonlyPool.connect();
   try {
-    await client.query('BEGIN TRANSACTION READ ONLY');
-    await client.query("SET LOCAL statement_timeout = '5000ms'");
-    await client.query("SET LOCAL lock_timeout = '1000ms'");
-    const result = await client.query(guard.boundedSql);
-    await client.query('COMMIT');
-
+    const result = await executeReadOnly(guard.boundedSql);
     const executionMs = Date.now() - start;
     const columns = result.fields.map((f) => f.name);
     const rows = result.rows as Record<string, unknown>[];
@@ -1239,7 +1236,6 @@ async function executeGuardedSql(params: {
       truncated: rows.length >= guard.limitApplied,
     };
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => undefined);
     const executionMs = Date.now() - start;
     const errMsg = err instanceof Error ? err.message : 'Database execution error.';
     await recordAssistantSqlAudit({
@@ -1268,8 +1264,6 @@ async function executeGuardedSql(params: {
       truncated: false,
       errorMessage: errMsg,
     };
-  } finally {
-    client.release();
   }
 }
 
@@ -1340,7 +1334,7 @@ async function handleAnalyticalRoute(params: {
         }
       } catch (err) {
         llmFailureNotice =
-          llmFailureNotice ?? (err instanceof Error ? err.message : String(err));
+          llmFailureNotice ?? 'External SQL translation is unavailable.';
         console.warn('[rag/orchestrator] RAG-grounded LLM SQL translation fallback:', err);
       }
     }
@@ -1433,7 +1427,7 @@ ORDER BY avg_pass_rate_pct ASC, course_code ASC`;
     const actionLinks: AssistantActionLink[] = [];
     callbacks?.onActionLinks?.(actionLinks);
     return {
-      content: `The read-only database query encountered an error: \`${nlqRes.errorMessage ?? 'Unknown database error'}\`. Please try rephrasing your question or expand the Executed SQL drawer below to inspect the query.`,
+      content: 'The read-only query could not be completed. Review the SQL or rephrase your question.',
       parts: {
         ragSources,
         sqlExecution: nlqRes.sql
@@ -2067,7 +2061,7 @@ async function handleDirectSqlRoute(params: {
     callbacks?.onSqlExecutions?.([failedExec]);
 
     return {
-      content: `The read-only PostgreSQL query returned an error under \`nlq_reader\`: \`${nlqRes.errorMessage ?? 'Unknown database error'}\`. Expand **Executed SQL** below to inspect the query.`,
+      content: 'The read-only query could not be completed. Review the SQL or rephrase your question.',
       parts: {
         ragSources,
         sqlExecution: failedExec,
@@ -2428,7 +2422,7 @@ export async function runAssistantTurn(params: {
         return agentic;
       }
     } catch (err) {
-      llmFailureNotice = err instanceof Error ? err.message : String(err);
+      llmFailureNotice = 'The external SQL assistant is unavailable.';
       console.warn('[rag/orchestrator] Agentic LLM route failed, falling back cleanly:', err);
     }
   }

@@ -371,7 +371,7 @@ export default async function StudentDetailPage({
                         {scoreDelta !== null ? (
                           <span
                             className={`inline-flex rounded-full px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ${
-                              Boolean(enr.is_declining)
+                              enr.is_declining
                                 ? 'bg-red-100 text-red-800'
                                 : scoreDelta > 0
                                   ? 'bg-green-100 text-green-800'

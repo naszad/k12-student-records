@@ -1,6 +1,7 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import type React from 'react';
+import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { GraduationCap, Menu, MessagesSquare, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
@@ -51,7 +52,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Slide-Over Navigation Drawer */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
+          <button
+            type="button"
+            aria-label="Dismiss navigation"
             className="fixed inset-0 bg-gray-900/40 backdrop-blur-[1px]"
             onClick={() => setMobileNavOpen(false)}
           />

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { type NextRequest, NextResponse } from 'next/server';
 import { getTeacherRosterData, getTeachersList } from '@/lib/queries';
 
 export const dynamic = 'force-dynamic';

@@ -1,4 +1,4 @@
-import { InterpretedIntent, TimeWindow } from './types';
+import type { InterpretedIntent, TimeWindow } from './types';
 
 export interface GeneratedSqlPlan {
   sql: string;
@@ -40,7 +40,6 @@ function windowColumn(window: TimeWindow, unexcusedOnly = false): {
         label: 'Fall YTD missed instructional days (through 2025-11-14)',
         def: 'Fall YTD missed days: instructional days from term start (2025-08-25) through demo_as_of_date (2025-11-14).',
       };
-    case 'last_30_days':
     default:
       return {
         col: unexcusedOnly ? 'att.unexcused_absences_30d' : 'att.missed_days_30d',
@@ -562,8 +561,8 @@ ORDER BY sa.subject_avg_score ${sortDir}, att.student_number ASC`;
   const descParts: string[] = [];
   const defs: string[] = [];
 
-  let needGrades = Boolean(intent.academicFilter || intent.decliningCoursesFilter);
-  let needRisk = Boolean(intent.riskFilter);
+  const needGrades = Boolean(intent.academicFilter || intent.decliningCoursesFilter);
+  const needRisk = Boolean(intent.riskFilter);
 
   if (intent.gradeLevels?.length) {
     const list = intent.gradeLevels.join(', ');

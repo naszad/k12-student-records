@@ -1,6 +1,6 @@
 import { readonlyPool } from '@/db/readonly';
 import { embedQueryToPgVector } from './embedder';
-import { AssistantPageContext, RagSourceItem } from './types';
+import type { AssistantPageContext, RagSourceItem } from './types';
 
 export interface RetrievedKnowledgeChunk extends RagSourceItem {
   content: string;
@@ -92,7 +92,7 @@ function buildSnippet(content: string, maxLen = 220): string {
   const sliced = normalized.slice(0, maxLen);
   const lastSpace = sliced.lastIndexOf(' ');
   const cut = lastSpace > Math.floor(maxLen * 0.65) ? sliced.slice(0, lastSpace) : sliced;
-  return `${cut.replace(/[,;:\-]+$/, '')}…`;
+  return `${cut.replace(/[,;:-]+$/, '')}…`;
 }
 
 function buildOrTsQuery(text: string): string {

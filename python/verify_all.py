@@ -198,6 +198,7 @@ def ensure_server_ready(
 
     proc = subprocess.Popen(
         [node_exe, str(next_js), "start", "-H", host, "-p", str(port)],
+        env={**os.environ, "K12_LOCAL_DEMO": "1", "APP_PASSWORD": "", "LLM_PROVIDER": "local"},
         **popen_kwargs,
     )
     deadline = time.time() + 25.0

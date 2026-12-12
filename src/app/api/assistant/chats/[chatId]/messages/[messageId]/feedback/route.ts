@@ -1,11 +1,10 @@
+import { apiFailure, counselorId, readJson } from '@/lib/api';
 import crypto from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import { type NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { adminPool } from '@/db';
+import { appPool } from '@/db';
 
 export const dynamic = 'force-dynamic';
-
-const DEFAULT_USER_ID = 'USR-COUN-004';
 
 const FeedbackBodySchema = z.object({
   sentiment: z.enum(['positive', 'neutral', 'negative']),
@@ -22,7 +21,7 @@ export async function POST(
       return NextResponse.json({ error: 'Invalid chatId or messageId.' }, { status: 400 });
     }
 
-    const json = await req.json().catch(() => null);
+    const json = await readJson(req);
     const parsed = FeedbackBodySchema.safeParse(json);
     if (!parsed.success) {
       return NextResponse.json(
@@ -31,23 +30,23 @@ export async function POST(
       );
     }
 
-    const existsRes = await adminPool.query<{ message_id: string }>(
+    const existsRes = await appPool.query<{ message_id: string }>(
       `
       SELECT m.message_id
       FROM assistant_messages m
       JOIN assistant_chats c ON c.chat_id = m.chat_id
-      WHERE m.message_id = $1 AND m.chat_id = $2 AND c.deleted_at IS NULL
+      WHERE m.message_id = $1 AND m.chat_id = $2 AND c.user_id = $3 AND m.role = 'assistant' AND c.deleted_at IS NULL
       LIMIT 1
       `,
-      [messageId, chatId],
+      [messageId, chatId, counselorId],
     );
 
     if (existsRes.rows.length === 0) {
       return NextResponse.json({ error: 'Assistant message not found.' }, { status: 404 });
     }
 
-    const feedbackId = `FB-${crypto.randomUUID().slice(0, 12)}`;
-    await adminPool.query(
+    const feedbackId = `FB-${crypto.randomUUID()}`;
+    await appPool.query(
       `
       INSERT INTO assistant_message_feedback (
         feedback_id, message_id, user_id, sentiment, comment, updated_at
@@ -60,7 +59,7 @@ export async function POST(
       [
         feedbackId,
         messageId,
-        DEFAULT_USER_ID,
+        counselorId,
         parsed.data.sentiment,
         parsed.data.comment ?? null,
       ],
@@ -72,9 +71,6 @@ export async function POST(
       sentiment: parsed.data.sentiment,
     });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to save message feedback.' },
-      { status: 500 },
-    );
+    return apiFailure(err, 'Failed to save message feedback.');
   }
 }

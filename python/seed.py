@@ -20,6 +20,7 @@ import sys
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import numpy as np
 import psycopg
@@ -91,6 +92,13 @@ def main() -> int:
     Faker.seed(args.seed)
 
     db_url = os.environ.get("DATABASE_URL", DEFAULT_DB_URL)
+    if args.reset and urlsplit(db_url).hostname not in ("localhost", "127.0.0.1", "::1"):
+        parser.error("--reset is restricted to a local demo database")
+    if not args.reset:
+        with psycopg.connect(db_url) as conn:
+            if conn.execute("SELECT EXISTS (SELECT 1 FROM users)").fetchone()[0]:
+                print("Existing records detected. Skipping seed and preserving chats and data.")
+                return 0
 
     calendar_rows = build_school_calendar()
     instr_days_through_asof = [

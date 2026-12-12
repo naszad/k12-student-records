@@ -4,6 +4,7 @@ import path from 'node:path';
 export interface RagEmbeddingModel {
   dim: number;
   token_pattern: string;
+  stopWords: Set<string>;
   vocabulary: Record<string, number>;
   idf: number[];
   components: number[][];
@@ -46,13 +47,14 @@ export function loadEmbeddingModel(): RagEmbeddingModel | null {
 
   try {
     const raw = fs.readFileSync(modelPath, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<RagEmbeddingModel>;
+    const parsed = JSON.parse(raw) as Partial<RagEmbeddingModel> & { stop_words?: string[] };
     if (
-      typeof parsed.dim !== 'number' ||
-      parsed.dim <= 0 ||
+      parsed.dim !== 64 ||
       !parsed.vocabulary ||
       !Array.isArray(parsed.idf) ||
-      !Array.isArray(parsed.components)
+      !Array.isArray(parsed.components) ||
+      parsed.components.length !== parsed.dim ||
+      !parsed.components.every((row) => Array.isArray(row) && row.length === parsed.idf?.length)
     ) {
       console.warn('[rag/embedder] Invalid rag_embedding_model.json structure; falling back to lexical search.');
       return null;
@@ -61,6 +63,7 @@ export function loadEmbeddingModel(): RagEmbeddingModel | null {
     cachedModel = {
       dim: parsed.dim,
       token_pattern: parsed.token_pattern ?? '[a-z0-9]{2,}',
+      stopWords: new Set(parsed.stop_words ?? []),
       vocabulary: parsed.vocabulary,
       idf: parsed.idf,
       components: parsed.components,
@@ -85,7 +88,8 @@ export function embedQueryText(text: string): number[] | null {
   const model = loadEmbeddingModel();
   if (!model) return null;
 
-  const tokens = text.toLowerCase().match(/[a-z0-9]{2,}/g);
+  // scikit-learn removes stop words before constructing adjacent bigrams.
+  const tokens = text.toLowerCase().match(/[a-z0-9]{2,}/g)?.filter((word) => !model.stopWords.has(word));
   if (!tokens || tokens.length === 0) return null;
 
   const vocab = model.vocabulary;
@@ -93,13 +97,13 @@ export function embedQueryText(text: string): number[] | null {
 
   for (let i = 0; i < tokens.length; i++) {
     const uni = tokens[i];
-    if (Object.prototype.hasOwnProperty.call(vocab, uni)) {
+    if (Object.hasOwn(vocab, uni)) {
       const idx = vocab[uni];
       counts.set(idx, (counts.get(idx) ?? 0) + 1);
     }
     if (i + 1 < tokens.length) {
       const bi = `${uni} ${tokens[i + 1]}`;
-      if (Object.prototype.hasOwnProperty.call(vocab, bi)) {
+      if (Object.hasOwn(vocab, bi)) {
         const idx = vocab[bi];
         counts.set(idx, (counts.get(idx) ?? 0) + 1);
       }

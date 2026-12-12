@@ -288,5 +288,5 @@ All plain-English assistant queries and `/api/nlq` executions run under the rest
   - **16 tables:** `rag_documents` + 15 core educational/analytics tables (`district_config`, `orgs`, `academic_sessions`, `school_calendar`, `users`, `staff_profiles`, `student_profiles`, `courses`, `sections`, `enrollments`, `attendance_records`, `grade_snapshots`, `risk_model_runs`, `student_risk_assessments`, `student_risk_factors`).
   - **5 analytical views:** `v_student_attendance_summary`, `v_active_enrollment_grade_trends`, `v_scenario1_at_risk_students`, `v_scenario2_section_grade_equity`, `v_latest_student_risk`.
   - **3 SQL helper functions:** `demo_as_of_date()`, `score_to_letter(NUMERIC)`, `gpa_to_incoming_band(NUMERIC)`.
-- **Strictly Isolated (`REVOKE ALL`, accessible only to `adminPool` / `k12_admin`):**
+- **Isolated from `nlq_reader`**. The separate `k12_app` login persists chats and feedback and has insert-only access to the audit table.
   - **4 audit & conversation tables:** `nl_query_logs`, `assistant_chats`, `assistant_messages`, and `assistant_message_feedback` (also denylisted at the application layer in `src/lib/nlq/sql-guard.ts` and `src/lib/rag/orchestrator.ts`).
