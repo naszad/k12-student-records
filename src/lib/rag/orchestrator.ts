@@ -1281,6 +1281,7 @@ async function handleAnalyticalRoute(params: {
   ragSources: RagSourceItem[];
   callbacks?: OrchestratorCallbacks;
   startMs: number;
+  llmFailureNotice?: string;
 }): Promise<OrchestratorResult> {
   const { message, pageContext, history, chunks, ragSources, callbacks, startMs } = params;
   const { effectiveQuestion, forcedCourseCode } = enrichQuestionForAnalytics(message, pageContext);
@@ -1288,6 +1289,7 @@ async function handleAnalyticalRoute(params: {
   callbacks?.onStatus?.('Running read-only SQL (nlq_reader)...');
 
   let nlqRes: NLQResponse | null = null;
+  let llmFailureNotice = params.llmFailureNotice;
   const ragContextText = buildRagPromptContext(chunks);
 
   // Check if local semantic parser recognizes this question cleanly
@@ -1337,6 +1339,8 @@ async function handleAnalyticalRoute(params: {
           }
         }
       } catch (err) {
+        llmFailureNotice =
+          llmFailureNotice ?? (err instanceof Error ? err.message : String(err));
         console.warn('[rag/orchestrator] RAG-grounded LLM SQL translation fallback:', err);
       }
     }
@@ -1396,6 +1400,7 @@ ORDER BY avg_pass_rate_pct ASC, course_code ASC`;
       ragSources,
       callbacks,
       startMs,
+      llmFailureNotice,
     });
   }
 
@@ -1805,6 +1810,23 @@ function buildAnalyticalMarkdown(
       const grade = r.grade_level !== undefined ? formatGradeLevel(Number(r.grade_level)) : '';
       const metrics: string[] = [];
 
+      if (r.score_diff !== undefined) {
+        const avgCols = nlqRes.columns.filter((c) => c.endsWith('_avg'));
+        if (avgCols.length >= 2) {
+          const labelA = avgCols[0].replace(/_avg$/, '').replace(/_/g, ' ');
+          const labelB = avgCols[1].replace(/_avg$/, '').replace(/_/g, ' ');
+          const diffVal = Number(r.score_diff);
+          const diffSign = diffVal >= 0 ? '+' : '';
+          metrics.push(
+            `${labelA} **${Number(r[avgCols[0]]).toFixed(1)}** vs ${labelB} **${Number(r[avgCols[1]]).toFixed(1)}** (Δ **${diffSign}${diffVal.toFixed(1)}**)`,
+          );
+        }
+      }
+      if (r.subject_avg_score !== undefined) {
+        metrics.push(
+          `${r.subject_name ?? 'subject'} avg **${Number(r.subject_avg_score).toFixed(1)}**`,
+        );
+      }
       if (r.sept_missed_days !== undefined) {
         metrics.push(
           `**${r.sept_missed_days} Sept missed days**${r.sept_unexcused_days !== undefined ? ` (${r.sept_unexcused_days} unexcused)` : ''}`,
@@ -1884,8 +1906,10 @@ async function handleConversationalFallback(params: {
   ragSources: RagSourceItem[];
   callbacks?: OrchestratorCallbacks;
   startMs: number;
+  llmFailureNotice?: string;
 }): Promise<OrchestratorResult> {
-  const { message, pageContext, history, chunks, ragSources, callbacks, startMs } = params;
+  const { message, pageContext, history, chunks, ragSources, callbacks, startMs, llmFailureNotice } =
+    params;
   const actionLinks: AssistantActionLink[] = [
     { label: 'Early-Warning Analytics', href: '/early-warning', description: 'View Scenario 1 & ML at-risk students' },
     { label: 'Section Grade Equity', href: '/sections?courseCode=HS-ALG2', description: 'Compare Algebra II OLS residuals' },
@@ -1894,6 +1918,29 @@ async function handleConversationalFallback(params: {
   callbacks?.onActionLinks?.(actionLinks);
 
   const lines: string[] = [];
+  const looksLikeDataQuestion =
+    /\b(list|show|which|who|find|count|average|mean|higher|lower|better|worse|more|less|compare|top|bottom|students?|grades?|scores?|courses?|teachers?|sections?|attendance)\b/i.test(
+      message,
+    );
+
+  if (llmFailureNotice) {
+    lines.push(`> **External LLM request failed:** ${llmFailureNotice}`);
+    lines.push('>');
+    lines.push(
+      '> Check your `OPENAI_API_KEY`, API quota/billing, or `OPENAI_MODEL` in `.env.local` and restart the server (or paste a direct read-only `SELECT ...` query).',
+    );
+    lines.push('');
+  } else if (!getConfiguredLlmProvider() && looksLikeDataQuestion) {
+    lines.push(
+      `> **Offline \`Local RAG\` mode is active:** No \`OPENAI_API_KEY\` is loaded in this Next.js server process, and this question didn't match an offline semantic SQL template.`,
+    );
+    lines.push('>');
+    lines.push(
+      '> *(GitHub Actions Secrets do not inject into local `npm run dev` on your machine — add `OPENAI_API_KEY=sk-...` to `.env.local`, restart the server until the footer pill shows **OpenAI**, or paste a direct read-only `SELECT ...` query.)*',
+    );
+    lines.push('');
+  }
+
   if (chunks.length > 0 && chunks[0].rrfScore > 0) {
     lines.push(`Here is the closest verified context from Oakridge USD's knowledge base [S1]:`);
     lines.push('');
@@ -1915,7 +1962,7 @@ async function handleConversationalFallback(params: {
   let finalContent = lines.join('\n');
   let synthesisMode = 'hybrid-rag-only';
 
-  if (getConfiguredLlmProvider()) {
+  if (getConfiguredLlmProvider() && !llmFailureNotice) {
     try {
       callbacks?.onStatus?.('Synthesizing answer...');
       const llm = await synthesizeNarrativeWithExternalLlm(
@@ -1945,6 +1992,7 @@ async function handleConversationalFallback(params: {
       executionMs: Date.now() - startMs,
       dbRole: 'nlq_reader',
       translatorMode: synthesisMode,
+      ...(llmFailureNotice ? { llmError: llmFailureNotice } : {}),
     },
   };
 }
@@ -2379,6 +2427,7 @@ export async function runAssistantTurn(params: {
   }
 
   // 3D. Agentic Custom SQL Assistant (OpenAI / Gemini tool-calling loop with full 16-table + 5-view schema)
+  let llmFailureNotice: string | undefined;
   if (getConfiguredLlmProvider() && !isCanonicalAcceptanceScenario(message)) {
     try {
       const agentic = await handleAgenticLlmRoute({
@@ -2395,6 +2444,7 @@ export async function runAssistantTurn(params: {
         return agentic;
       }
     } catch (err) {
+      llmFailureNotice = err instanceof Error ? err.message : String(err);
       console.warn('[rag/orchestrator] Agentic LLM route failed, falling back cleanly:', err);
     }
   }
@@ -2408,5 +2458,6 @@ export async function runAssistantTurn(params: {
     ragSources,
     callbacks,
     startMs,
+    llmFailureNotice,
   });
 }

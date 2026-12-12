@@ -1648,7 +1648,10 @@ export function AssistantSidebar() {
               {llmStatus.provider === 'openai' ? 'OpenAI' : 'Gemini'} · {llmStatus.model}
             </span>
           ) : (
-            <span className="rounded-full bg-gray-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-gray-600 ring-1 ring-gray-200">
+            <span
+              className="rounded-full bg-gray-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-gray-600 ring-1 ring-gray-200"
+              title="Offline deterministic Local RAG mode. To enable OpenAI custom SQL generation locally, add OPENAI_API_KEY=sk-... to .env.local and restart the dev server."
+            >
               Local RAG
             </span>
           )}

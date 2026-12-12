@@ -57,25 +57,79 @@ export interface TranslatorHistoryTurn {
   };
 }
 
+function cleanEnvValue(raw?: string): string {
+  const trimmed = (raw ?? '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function supportsCustomTemperature(model: string): boolean {
+  return !/^(?:o[134]|gpt-5)/i.test(model.trim());
+}
+
+function redactSecrets(text: string): string {
+  return text
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, 'sk-***')
+    .replace(/\bAIza[A-Za-z0-9_-]{8,}\b/g, 'AIza***');
+}
+
+async function extractHttpErrorDetail(
+  res: Response,
+  providerName: 'OpenAI' | 'Gemini',
+): Promise<string> {
+  let detail = '';
+  try {
+    const raw = await res.text();
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as {
+          error?: { code?: string; type?: string; message?: string };
+        };
+        const code = parsed.error?.code || parsed.error?.type;
+        const msg = parsed.error?.message;
+        if (code && msg) {
+          detail = ` (${code}): ${msg}`;
+        } else if (msg) {
+          detail = `: ${msg}`;
+        } else {
+          detail = `: ${raw.slice(0, 180)}`;
+        }
+      } catch {
+        detail = `: ${raw.slice(0, 180)}`;
+      }
+    }
+  } catch {
+    // Ignore body read error
+  }
+  const cleanDetail = redactSecrets(detail).replace(/\s+/g, ' ').slice(0, 220);
+  return `${providerName} API returned HTTP ${res.status}${cleanDetail}`;
+}
+
 function getOpenAiConfig() {
-  const apiKey = (process.env.OPENAI_API_KEY ?? '').trim();
-  const model = (process.env.OPENAI_MODEL ?? '').trim() || 'gpt-4o-mini';
+  const apiKey = cleanEnvValue(process.env.OPENAI_API_KEY);
+  const model = cleanEnvValue(process.env.OPENAI_MODEL) || 'gpt-4o-mini';
   const baseUrl = (
-    (process.env.OPENAI_BASE_URL ?? '').trim() || 'https://api.openai.com/v1'
+    cleanEnvValue(process.env.OPENAI_BASE_URL) || 'https://api.openai.com/v1'
   ).replace(/\/+$/, '');
   return { apiKey, model, baseUrl };
 }
 
 function getGeminiConfig() {
-  const apiKey = (process.env.GEMINI_API_KEY ?? '').trim();
-  const model = (process.env.GEMINI_MODEL ?? '').trim() || 'gemini-2.5-flash';
+  const apiKey = cleanEnvValue(process.env.GEMINI_API_KEY);
+  const model = cleanEnvValue(process.env.GEMINI_MODEL) || 'gemini-2.5-flash';
   return { apiKey, model };
 }
 
 export function getConfiguredLlmProvider(): 'openai' | 'gemini' | null {
-  const provider = (process.env.LLM_PROVIDER ?? '').trim().toLowerCase();
-  const openaiKey = (process.env.OPENAI_API_KEY ?? '').trim();
-  const geminiKey = (process.env.GEMINI_API_KEY ?? '').trim();
+  const provider = cleanEnvValue(process.env.LLM_PROVIDER).toLowerCase();
+  const openaiKey = cleanEnvValue(process.env.OPENAI_API_KEY);
+  const geminiKey = cleanEnvValue(process.env.GEMINI_API_KEY);
 
   if (provider === 'local' || provider === 'none' || provider === 'off') {
     return null;
@@ -83,7 +137,7 @@ export function getConfiguredLlmProvider(): 'openai' | 'gemini' | null {
   if (provider === 'openai') return openaiKey ? 'openai' : null;
   if (provider === 'gemini') return geminiKey ? 'gemini' : null;
 
-  // Auto-detect when LLM_PROVIDER is unset or 'auto' (e.g., OPENAI_API_KEY provided via GitHub Secret)
+  // Auto-detect when LLM_PROVIDER is unset or 'auto' (e.g., OPENAI_API_KEY provided via GitHub Secret or .env)
   if (openaiKey) return 'openai';
   if (geminiKey) return 'gemini';
   return null;
@@ -220,7 +274,7 @@ Counselor Question: ${question}`;
       },
       body: JSON.stringify({
         model,
-        temperature: 0,
+        ...(supportsCustomTemperature(model) ? { temperature: 0 } : {}),
         response_format: { type: 'json_object' },
         messages: [
           {
@@ -233,7 +287,7 @@ Counselor Question: ${question}`;
       }),
     });
     if (!res.ok) {
-      throw new Error(`OpenAI API returned HTTP ${res.status}`);
+      throw new Error(await extractHttpErrorDetail(res, 'OpenAI'));
     }
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
@@ -271,7 +325,7 @@ Counselor Question: ${question}`;
       },
     );
     if (!res.ok) {
-      throw new Error(`Gemini API returned HTTP ${res.status}`);
+      throw new Error(await extractHttpErrorDetail(res, 'Gemini'));
     }
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
@@ -382,7 +436,7 @@ CRITICAL OPERATING GUIDELINES:
         },
         body: JSON.stringify({
           model,
-          temperature: 0.1,
+          ...(supportsCustomTemperature(model) ? { temperature: 0.1 } : {}),
           messages,
           ...(allowTools
             ? {
@@ -394,7 +448,7 @@ CRITICAL OPERATING GUIDELINES:
       });
 
       if (!res.ok) {
-        throw new Error(`OpenAI API returned HTTP ${res.status}`);
+        throw new Error(await extractHttpErrorDetail(res, 'OpenAI'));
       }
 
       const data = (await res.json()) as {
@@ -503,12 +557,12 @@ CRITICAL OPERATING GUIDELINES:
       },
       body: JSON.stringify({
         model,
-        temperature: 0.1,
+        ...(supportsCustomTemperature(model) ? { temperature: 0.1 } : {}),
         messages,
       }),
     });
     if (!finalRes.ok) {
-      throw new Error(`OpenAI API returned HTTP ${finalRes.status}`);
+      throw new Error(await extractHttpErrorDetail(finalRes, 'OpenAI'));
     }
     const finalData = (await finalRes.json()) as {
       choices?: Array<{ message?: { content?: string | null } }>;
@@ -565,7 +619,7 @@ CRITICAL OPERATING GUIDELINES:
       );
 
       if (!res.ok) {
-        throw new Error(`Gemini API returned HTTP ${res.status}`);
+        throw new Error(await extractHttpErrorDetail(res, 'Gemini'));
       }
 
       const data = (await res.json()) as {
@@ -683,7 +737,7 @@ CRITICAL OPERATING GUIDELINES:
       },
     );
     if (!finalRes.ok) {
-      throw new Error(`Gemini API returned HTTP ${finalRes.status}`);
+      throw new Error(await extractHttpErrorDetail(finalRes, 'Gemini'));
     }
     const finalData = (await finalRes.json()) as {
       candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
@@ -733,7 +787,7 @@ export async function synthesizeNarrativeWithExternalLlm(
       },
       body: JSON.stringify({
         model,
-        temperature: 0.2,
+        ...(supportsCustomTemperature(model) ? { temperature: 0.2 } : {}),
         messages: [
           { role: 'system', content: systemPrompt },
           ...recentHistory,
@@ -742,7 +796,7 @@ export async function synthesizeNarrativeWithExternalLlm(
       }),
     });
     if (!res.ok) {
-      throw new Error(`OpenAI API returned HTTP ${res.status}`);
+      throw new Error(await extractHttpErrorDetail(res, 'OpenAI'));
     }
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
@@ -774,7 +828,7 @@ export async function synthesizeNarrativeWithExternalLlm(
       },
     );
     if (!res.ok) {
-      throw new Error(`Gemini API returned HTTP ${res.status}`);
+      throw new Error(await extractHttpErrorDetail(res, 'Gemini'));
     }
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
@@ -810,8 +864,9 @@ export async function generateChatTitleWithExternalLlm(
         },
         body: JSON.stringify({
           model,
-          temperature: 0.2,
-          max_tokens: 24,
+          ...(supportsCustomTemperature(model)
+            ? { temperature: 0.2, max_tokens: 24 }
+            : {}),
           messages: [
             { role: 'system', content: instruction },
             { role: 'user', content: trimmed },

@@ -459,6 +459,97 @@ ORDER BY ${orderExpr}`;
     };
   }
 
+  if (intent.type === 'subject_comparison' && intent.subjectComparison) {
+    const safeSubjA = intent.subjectComparison.subjectA.replace(/[^a-zA-Z ]/g, '');
+    const safeSubjB = intent.subjectComparison.subjectB.replace(/[^a-zA-Z ]/g, '');
+    const slugA = safeSubjA.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const slugB = safeSubjB.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const colA = slugA === 'mathematics' ? 'math_avg' : `${slugA}_avg`;
+    const colB = slugB === 'mathematics' ? 'math_avg' : `${slugB}_avg`;
+    const op = intent.subjectComparison.op;
+
+    const conds: string[] = [
+      `s.${colA} IS NOT NULL`,
+      `s.${colB} IS NOT NULL`,
+      `s.${colA} ${op} s.${colB}`,
+    ];
+    if (intent.schoolId) conds.push(`att.school_id = '${intent.schoolId}'`);
+    if (intent.gradeLevels?.length) conds.push(`att.grade_level IN (${intent.gradeLevels.join(', ')})`);
+
+    const sql = `WITH subj_scores AS (
+  SELECT
+    student_id,
+    ROUND(AVG(latest_score) FILTER (WHERE subject = '${safeSubjA}'), 2) AS ${colA},
+    ROUND(AVG(latest_score) FILTER (WHERE subject = '${safeSubjB}'), 2) AS ${colB}
+  FROM v_active_enrollment_grade_trends
+  WHERE latest_score IS NOT NULL
+  GROUP BY student_id
+)
+SELECT
+  att.student_number,
+  att.student_name,
+  att.school_name,
+  att.grade_level,
+  s.${colA},
+  s.${colB},
+  ROUND(s.${colA} - s.${colB}, 2) AS score_diff
+FROM subj_scores s
+JOIN v_student_attendance_summary att ON att.student_id = s.student_id
+WHERE ${conds.join('\n  AND ')}
+ORDER BY ABS(s.${colA} - s.${colB}) DESC, att.student_number ASC`;
+
+    return {
+      sql,
+      interpretedQuestion: `Find active students whose mean latest score in ${safeSubjA} is ${op} ${safeSubjB} as of 2025-11-14.`,
+      appliedDefinitions: [
+        `Compares per-student mean latest numeric_score across active graded courses in ${safeSubjA} vs. ${safeSubjB} (score_diff = ${colA} - ${colB}).`,
+      ],
+    };
+  }
+
+  if (intent.type === 'subject_score_filter' && intent.subjectScoreFilter) {
+    const safeSubj = intent.subjectScoreFilter.subject.replace(/[^a-zA-Z ]/g, '');
+    const op = intent.subjectScoreFilter.op;
+    const scoreVal = Number(intent.subjectScoreFilter.score);
+    const sortDir = op === '<' || op === '<=' ? 'ASC' : 'DESC';
+
+    const conds: string[] = [`sa.subject_avg_score ${op} ${scoreVal}`];
+    if (intent.schoolId) conds.push(`att.school_id = '${intent.schoolId}'`);
+    if (intent.gradeLevels?.length) conds.push(`att.grade_level IN (${intent.gradeLevels.join(', ')})`);
+
+    const sql = `WITH subj_agg AS (
+  SELECT
+    student_id,
+    COUNT(*)::int AS courses_in_subject,
+    ROUND(AVG(latest_score), 2) AS subject_avg_score
+  FROM v_active_enrollment_grade_trends
+  WHERE subject = '${safeSubj}'
+    AND latest_score IS NOT NULL
+  GROUP BY student_id
+)
+SELECT
+  att.student_number,
+  att.student_name,
+  att.school_name,
+  att.grade_level,
+  '${safeSubj}'::text AS subject_name,
+  sa.courses_in_subject,
+  sa.subject_avg_score,
+  att.attendance_rate_30d
+FROM subj_agg sa
+JOIN v_student_attendance_summary att ON att.student_id = sa.student_id
+WHERE ${conds.join('\n  AND ')}
+ORDER BY sa.subject_avg_score ${sortDir}, att.student_number ASC`;
+
+    return {
+      sql,
+      interpretedQuestion: `Find active students with average ${safeSubj} score ${op} ${scoreVal} as of 2025-11-14.`,
+      appliedDefinitions: [
+        `Aggregates latest active numeric_score in courses with subject = '${safeSubj}'.`,
+      ],
+    };
+  }
+
   // Compositional student_filter query
   const selectCols: string[] = [
     'att.student_number',
