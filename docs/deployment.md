@@ -7,7 +7,7 @@ This release serves one trusted counselor and one synthetic district. Everyone s
 1. Back up PostgreSQL and stop the web server before replacing dependencies.
 2. Run `npm ci`. Add `APP_DATABASE_URL` to the ignored local `.env` with the same host, port and database as `DATABASE_URL`, username `k12_app` and a new random password. URL-encode special characters. Keep the existing `NLQ_DATABASE_URL`.
 3. Run `npm run db:setup` as the database owner. It creates missing logins and applies grants. Existing passwords stay unchanged. Rotate them separately in PostgreSQL and update the corresponding URLs together.
-4. Run `npm run dev` and open [the local demo](http://localhost:3000). If the previous Compose definition is still running, run `docker compose up -d db` during a maintenance window to apply the loopback port binding. The named volume persists.
+4. Run `npm run rag:index` to export the matching stop words and vector model. Run `npm run dev` and open [the local demo](http://localhost:3000). If the previous Compose definition is still running, run `docker compose up -d db` during a maintenance window to apply the loopback port binding. The named volume persists.
 
 ## Build and release
 

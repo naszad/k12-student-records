@@ -6,6 +6,7 @@ import { appPool } from '../src/db';
 import { readonlyPool } from '../src/db/readonly';
 import { limitQueries, readJson } from '../src/lib/api';
 import { getEarlyWarningData } from '../src/lib/queries';
+import { embedQueryText } from '../src/lib/rag/embedder';
 import { middleware } from '../src/middleware';
 
 after(async () => { await Promise.all([appPool.end(), readonlyPool.end()]); });
@@ -65,4 +66,16 @@ test('all flagged students are searchable, including those beyond the old 250-ro
   assert.ok(counts.mlFlagged > 250);
   assert.equal(rows.length, counts.mlFlagged);
   assert.equal(new Set(rows.map((r) => r.studentId)).size, rows.length);
+});
+
+test('Node reproduces each stored Python document embedding within export precision', async () => {
+  const { rows } = await readonlyPool.query('SELECT doc_id, title, content, embedding::text FROM rag_documents');
+  assert.ok(rows.length > 0);
+  for (const row of rows) {
+    const projected = embedQueryText(`${row.title}\n${row.content}`);
+    assert.ok(projected);
+    const stored: number[] = JSON.parse(row.embedding);
+    assert.equal(stored.length, projected.length);
+    assert.ok(stored.every((n, i) => Math.abs(n - projected[i]) < 0.00001), row.doc_id);
+  }
 });

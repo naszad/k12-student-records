@@ -948,6 +948,7 @@ def fit_embeddings(
     model_payload = {
         "dim": EMBEDDING_DIM,
         "token_pattern": TOKEN_PATTERN,
+        "stop_words": sorted(vectorizer.get_stop_words() or []),
         "vocabulary": ordered_vocab,
         "idf": [round(float(val), 8) for val in vectorizer.idf_],
         "components": [
